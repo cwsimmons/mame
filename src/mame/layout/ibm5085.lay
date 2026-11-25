@@ -2,7 +2,7 @@
 <!--
 license:CC0-1.0
 copyright-holders:Christopher Simmons
-IBM 5085 diagnostic LEDs
+IBM 5085: display with the diagnostic LED panel, and the LED panel alone
 -->
 <mamelayout version="2">
 	<element name="led" defstate="0">
@@ -11,6 +11,9 @@ IBM 5085 diagnostic LEDs
 		</led7seg>
 	</element>
 	<element name="mcheck_led" defstate="0">
+		<disk state="0">
+			<color red="0.25" green="0.04" blue="0.04" />
+		</disk>
 		<disk state="1">
 			<color red="1.0" green="0.0" blue="0.0" />
 		</disk>
@@ -34,6 +37,37 @@ IBM 5085 diagnostic LEDs
 	<element name="label_test">
 		<text string="TEST"><color red="1.0" green="1.0" blue="1.0" /></text>
 	</element>
+
+	<element name="panel">
+		<rect><color red="0.12" green="0.12" blue="0.13" /></rect>
+	</element>
+
+	<view name="Display with Diagnostic LEDs">
+		<screen index="0">
+			<bounds x="0" y="0" width="1024" height="1024" />
+		</screen>
+		<element ref="panel">
+			<bounds x="0" y="1024" width="1024" height="160" />
+		</element>
+		<element name="led1" ref="led">
+			<bounds x="40" y="1044" width="90" height="120" />
+		</element>
+		<element name="led0" ref="led">
+			<bounds x="150" y="1044" width="90" height="120" />
+		</element>
+		<element ref="machine_check">
+			<bounds x="300" y="1050" width="240" height="50" />
+		</element>
+		<element name="mcheck_led" ref="mcheck_led">
+			<bounds x="395" y="1110" width="50" height="50" />
+		</element>
+		<element ref="label_test">
+			<bounds x="600" y="1050" width="120" height="40" />
+		</element>
+		<element ref="toggle" inputtag="SWITCHES" inputmask="0x80">
+			<bounds x="635" y="1094" width="50" height="70" />
+		</element>
+	</view>
 
 	<view name="Diagnostic LEDs">
 		<element name="mcheck_text" ref="machine_check">

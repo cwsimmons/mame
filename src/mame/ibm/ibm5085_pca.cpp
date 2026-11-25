@@ -5,6 +5,7 @@
 
 #include <bit>
 
+#define LOG_TRAFFIC (1U << 1)   // every byte between the AP, the PCA and the keyboard, with the time
 #define VERBOSE (LOG_GENERAL)
 #include "logmacro.h"
 
@@ -36,6 +37,8 @@ void ibm5085_pca_device::device_add_mconfig(machine_config &config)
 void ibm5085_pca_device::device_start()
 {
     m_rts_timer = timer_alloc(FUNC(ibm5085_pca_device::kbd_request_to_send), this);
+	m_queue_timer = timer_alloc(FUNC(ibm5085_pca_device::kbd_queue_next), this);
+	save_item(NAME(m_kbd_args));
 
     save_item(NAME(m_state));
     save_item(NAME(m_shift));
@@ -55,24 +58,64 @@ void ibm5085_pca_device::device_reset()
 	m_loopback = false;
 	m_config = 0x80;
 	m_state = IDLE;
+	m_kbd_args = 0;
+	m_kbd_queue.clear();
 }
 
+// PCA commands from the AP. The PCA firmware isn't available: this follows ibm5085_kbd.py
+// (worked out with a logic analyzer) and what the microcode's group 8 tests check.
+//   01  reset (like 0F; no reply)          02/03  clear/set config bit 7
+//   04/05  set/clear config bit 6          06  device id (11 = keyboard PCA)
+//   0A  read config                        0B  status (bit 5 must be clear)
+//   0C  wrap check, replies 55 AA          0E  loopback on: echo until 0F or 01
+//   0F  reset                              16, E6  reply 00 (second port id?)
+//   E0-FF (except E6) go to the keyboard, with the argument of ED/F0/F3
 void ibm5085_pca_device::received_byte(u8 data)
 {
-	if (m_loopback)
+	LOGMASKED(LOG_TRAFFIC, "%10.4f AP -> PCA 0x%02x\n", machine().time().as_double(), data);
+	if (m_kbd_args)
 	{
-		if (data == 0x0f) m_loopback = false;   // your script: 0x0F also resets config
-		else transmit_byte(data);
+		m_kbd_args--;
+		kbd_send(data);
 		return;
 	}
+
+	if (m_loopback)
+	{
+		if (data == 0x0f || data == 0x01)
+		{
+			m_loopback = false;
+			m_config = 0x80;
+		}
+		else
+			transmit_byte(data);
+		return;
+	}
+
 	switch (data)
 	{
+	case 0x01:
+	case 0x0f: m_config = 0x80; break;
+	case 0x02: m_config &= ~0x80; break;
+	case 0x03: m_config |= 0x80; break;
+	case 0x04: m_config |= 0x40; break;
+	case 0x05: m_config &= ~0x40; break;
+	case 0x06: transmit_byte(0x11); break;
 	case 0x0a: transmit_byte(m_config); break;
+	case 0x0b: transmit_byte(0x00); break;
 	case 0x0c: transmit_byte(0x55); transmit_byte(0xaa); break;
 	case 0x0e: m_loopback = true; break;
-	// ... the rest of your script's internal commands
+	case 0x16:
+	case 0xe6: transmit_byte(0x00); break;
 	default:
-		if (data >= 0xe0) kbd_send(data);
+		if (data >= 0xe0)
+		{
+			if (data == 0xed || data == 0xf0 || data == 0xf3)
+				m_kbd_args = 1;
+			kbd_send(data);
+		}
+		else
+			LOG("unknown PCA command 0x%02x\n", data);
 		break;
 	}
 }
@@ -82,7 +125,7 @@ void ibm5085_pca_device::kbd_send(u8 data)
 {
 	if (m_state != IDLE)
 	{
-		LOG("kbd_send 0x%02x dropped, link busy\n", data);
+		m_kbd_queue.push_back(data);    // sent when the link goes idle
 		return;
 	}
 
@@ -128,6 +171,7 @@ void ibm5085_pca_device::kbd_clock_w(int state)
 		if (++m_bit == 10)
 		{
 			m_state = IDLE;
+			if (!m_kbd_queue.empty()) m_queue_timer->adjust(attotime::from_usec(100));
 			u8 const data = m_shift & 0xff;
 			if (BIT(m_shift, 8) == BIT(std::popcount(data), 0))
 				LOG("kbd rx parity error 0x%03x\n", m_shift);
@@ -154,6 +198,7 @@ void ibm5085_pca_device::kbd_clock_w(int state)
 			if (m_kbdc->data_signal())
 				LOG("kbd tx no ack\n");
 			m_state = IDLE;
+			if (!m_kbd_queue.empty()) m_queue_timer->adjust(attotime::from_usec(100));
 		}
 		break;
 	}
@@ -162,6 +207,14 @@ void ibm5085_pca_device::kbd_clock_w(int state)
 // Keyboard -> host: the PCA passes scan codes and command replies through
 void ibm5085_pca_device::kbd_received(u8 data)
 {
-	LOG("kbd -> AP 0x%02x\n", data);
+	LOGMASKED(LOG_TRAFFIC, "%10.4f kbd -> AP 0x%02x\n", machine().time().as_double(), data);
 	transmit_byte(data);
+}
+TIMER_CALLBACK_MEMBER(ibm5085_pca_device::kbd_queue_next)
+{
+	if (m_state != IDLE || m_kbd_queue.empty())
+		return;
+	u8 const data = m_kbd_queue.front();
+	m_kbd_queue.pop_front();
+	kbd_send(data);
 }

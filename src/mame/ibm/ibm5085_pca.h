@@ -8,6 +8,8 @@
 #include "bus/rs232/rs232.h"
 #include "rtpc_kbdc.h"
 
+#include <deque>
+
 class ibm5085_pca_device : public buffered_rs232_device<16>
 {
 public:
@@ -37,6 +39,10 @@ private:
 
 	bool m_loopback;
 	u8 m_config;
+	u8 m_kbd_args = 0;                               // argument bytes still to pass to the keyboard
+	std::deque<u8> m_kbd_queue;                      // bytes waiting for the keyboard link
+	emu_timer *m_queue_timer = nullptr;
+	TIMER_CALLBACK_MEMBER(kbd_queue_next);
 };
 
 DECLARE_DEVICE_TYPE(IBM5085_PCA, ibm5085_pca_device)
