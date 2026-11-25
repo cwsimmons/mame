@@ -39,6 +39,7 @@ void ibm5085_pca_device::device_start()
     m_rts_timer = timer_alloc(FUNC(ibm5085_pca_device::kbd_request_to_send), this);
 	m_queue_timer = timer_alloc(FUNC(ibm5085_pca_device::kbd_queue_next), this);
 	save_item(NAME(m_kbd_args));
+	save_item(NAME(m_kbd_break));
 
     save_item(NAME(m_state));
     save_item(NAME(m_shift));
@@ -59,6 +60,7 @@ void ibm5085_pca_device::device_reset()
 	m_config = 0x80;
 	m_state = IDLE;
 	m_kbd_args = 0;
+	m_kbd_break = false;
 	m_kbd_queue.clear();
 }
 
@@ -208,6 +210,28 @@ void ibm5085_pca_device::kbd_clock_w(int state)
 void ibm5085_pca_device::kbd_received(u8 data)
 {
 	LOGMASKED(LOG_TRAFFIC, "%10.4f kbd -> AP 0x%02x\n", machine().time().as_double(), data);
+	// PLACEHOLDER: the RT PC keyboard sends a break (F0 xx) for every key, but the operational microcode
+	// expects typing keys make-only, as on the 5080 keyboard (ibm5085_kbd.py sends them that way): with
+	// breaks every digit is typed twice. Only the modifiers keep their breaks (the AP tracks Alt in $CD9).
+	if (m_kbd_break)
+	{
+		m_kbd_break = false;
+		switch (data)
+		{
+		case 0x11: case 0x12: case 0x19: case 0x39: case 0x58: case 0x59:   // Ctrl, Shift, Alt (left/right)
+			transmit_byte(0xf0);
+			transmit_byte(data);
+			break;
+		default:
+			break;
+		}
+		return;
+	}
+	if (data == 0xf0)
+	{
+		m_kbd_break = true;
+		return;
+	}
 	transmit_byte(data);
 }
 TIMER_CALLBACK_MEMBER(ibm5085_pca_device::kbd_queue_next)

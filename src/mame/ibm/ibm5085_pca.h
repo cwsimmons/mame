@@ -38,6 +38,7 @@ private:
 	int m_bit;
 
 	bool m_loopback;
+	bool m_kbd_break = false;   // an F0 from the keyboard is pending
 	u8 m_config;
 	u8 m_kbd_args = 0;                               // argument bytes still to pass to the keyboard
 	std::deque<u8> m_kbd_queue;                      // bytes waiting for the keyboard link
