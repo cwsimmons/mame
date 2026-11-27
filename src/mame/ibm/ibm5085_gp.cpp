@@ -36,7 +36,7 @@
 #include "ibm5085_gp.h"
 
 #define LOG_CMD (1U << 1)
-//#define VERBOSE (LOG_GENERAL | LOG_CMD)
+#define VERBOSE (LOG_GENERAL | LOG_CMD)
 #include "logmacro.h"
 
 DEFINE_DEVICE_TYPE(IBM5085_GP, ibm5085_gp_device, "ibm5085_gp", "IBM 5085 display adapter")

@@ -6,7 +6,7 @@
 
 #define LOG_LATCH (1U << 1)   // line latch changes (one per transmitted frame)
 
-//#define VERBOSE (LOG_GENERAL)
+#define VERBOSE (LOG_GENERAL)
 #include "logmacro.h"
 
 DEFINE_DEVICE_TYPE(IBM5085_SI, ibm5085_si_device, "ibm5085_si", "IBM 5085 SI Board")

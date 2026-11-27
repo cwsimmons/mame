@@ -16,7 +16,7 @@
 
 #include "ibm5085.lh"
 
-//#define VERBOSE (LOG_GENERAL)
+#define VERBOSE (LOG_GENERAL)
 #include "logmacro.h"
 
 namespace {

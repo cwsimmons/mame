@@ -6,7 +6,7 @@
 #include <bit>
 
 #define LOG_TRAFFIC (1U << 1)   // every byte between the AP, the PCA and the keyboard, with the time
-//#define VERBOSE (LOG_GENERAL)
+#define VERBOSE (LOG_GENERAL)
 #include "logmacro.h"
 
 DEFINE_DEVICE_TYPE(IBM5085_PCA, ibm5085_pca_device, "ibm5085_pca", "IBM 5085 Peripheral Connector Assembly")

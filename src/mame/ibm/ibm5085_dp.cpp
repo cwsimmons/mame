@@ -32,7 +32,7 @@
 #define LOG_PIX   (1U << 4)   // pixel writes
 #define LOG_BUS   (1U << 5)   // host bus reads
 #define LOG_BUSW  (1U << 6)   // host bus writes
-//#define VERBOSE (LOG_GENERAL | LOG_ERR)
+#define VERBOSE (LOG_GENERAL | LOG_ERR)
 #include "logmacro.h"
 
 DEFINE_DEVICE_TYPE(IBM5085_DP, ibm5085_dp_device, "ibm5085_dp", "IBM 5085 display processor")
