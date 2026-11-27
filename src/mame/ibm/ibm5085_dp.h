@@ -32,6 +32,7 @@ public:
 protected:
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
+	virtual tiny_rom_entry const *device_rom_region() const override ATTR_COLD;
 
 	virtual u32 execute_min_cycles() const noexcept override { return 9; }
 	virtual u32 execute_max_cycles() const noexcept override { return 14; }
@@ -39,6 +40,8 @@ protected:
 
 private:
 	struct flags_t { u8 z, c, n, v; u16 f; };
+
+	required_region_ptr<u8> m_cgprom;   // character start PROMs: U121 (27S185) at 0, U128 (27S291) at 0x800
 
 	void reset_core();
 	void fetch_word(u16 a, u16 *f) const;
