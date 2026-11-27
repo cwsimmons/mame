@@ -96,6 +96,8 @@ private:
 	u16 m_ysp = 0;                    // Y as a scratchpad store sees it (external Y when the 2903 outputs are off)
 	// double buffering (see port_w): displayed buffer, and the read-back copy of the displayed buffer
 	unsigned m_dispsel = 1;
+	u8 m_linebuf[0x800] = {};         // stream-written line, copied by mode 01 spans
+	s32 m_pend9f = -1;                // $9F read landing at the end of the next word
 	bool m_copy_active = false;
 	double m_copy_done = 0;
 	void advance_copy();

@@ -571,7 +571,7 @@ void isa16_fddda_device::hdc_cylinder_w(offs_t offset, u16 data, u16 mem_mask)
 
 	COMBINE_DATA(&m_hdc_cylinder);
 
-	m_hdc_cylinder &= 0x03ff;
+	m_hdc_cylinder &= 0x07ff; // WD2010: 11-bit cylinder
 }
 void isa16_fddda_device::hdc_sdh_w(u8 data)
 {
@@ -722,7 +722,7 @@ void isa16_fddda_device::hdc_timer(s32 param)
 			if (BIT(m_hdc_sdh, 0, 4) == m_hdc_drive[BIT(m_hdc_sdh, 4)].hpc)
 			{
 				m_hdc_sdh &= ~SDH_HS;
-				m_hdc_cylinder = (m_hdc_cylinder + 1) & 0x03ffU;
+				m_hdc_cylinder = (m_hdc_cylinder + 1) & 0x07ffU;
 			}
 			else
 				m_hdc_sdh++;
@@ -760,7 +760,7 @@ void isa16_fddda_device::hdc_timer(s32 param)
 			if (BIT(m_hdc_sdh, 0, 4) == m_hdc_drive[BIT(m_hdc_sdh, 4)].hpc)
 			{
 				m_hdc_sdh &= ~SDH_HS;
-				m_hdc_cylinder = (m_hdc_cylinder + 1) & 0x03ffU;
+				m_hdc_cylinder = (m_hdc_cylinder + 1) & 0x07ffU;
 			}
 			else
 				m_hdc_sdh++;
@@ -791,7 +791,7 @@ void isa16_fddda_device::hdc_timer(s32 param)
 		if (BIT(m_hdc_sdh, 0, 4) == m_hdc_drive[BIT(m_hdc_sdh, 4)].hpc)
 		{
 			m_hdc_sdh &= ~SDH_HS;
-			m_hdc_cylinder = (m_hdc_cylinder + 1) & 0x03ffU;
+			m_hdc_cylinder = (m_hdc_cylinder + 1) & 0x07ffU;
 		}
 		else
 			m_hdc_sdh++;
@@ -820,7 +820,7 @@ void isa16_fddda_device::hdc_timer(s32 param)
 			if (BIT(m_hdc_sdh, 0, 4) == m_hdc_drive[BIT(m_hdc_sdh, 4)].hpc)
 			{
 				m_hdc_sdh &= ~SDH_HS;
-				m_hdc_cylinder = (m_hdc_cylinder + 1) & 0x03ffU;
+				m_hdc_cylinder = (m_hdc_cylinder + 1) & 0x07ffU;
 			}
 			else
 				m_hdc_sdh++;

@@ -127,6 +127,7 @@ romp_device::romp_device(machine_config const &mconfig, char const *tag, device_
 	, m_mem_config("memory", ENDIANNESS_BIG, 32, 32)
 	, m_mmu(*this, finder_base::DUMMY_TAG)
 	, m_iou(*this, finder_base::DUMMY_TAG)
+	, m_fpa(*this, finder_base::DUMMY_TAG)
 	, m_icount(0)
 	, m_reqi(0)
 {
@@ -1238,6 +1239,12 @@ void romp_device::machine_check(u32 mcs)
 	interrupt_enter(7, m_scr[IAR]);
 }
 
+void romp_device::fpa_exception()
+{
+	// an FPA exception reply causes a program check (data address exception)
+	program_check(PCS_PCK | PCS_DAE);
+}
+
 void romp_device::program_check(u32 pcs)
 {
 	debugger_exception_hook(8);
@@ -1353,8 +1360,19 @@ template <typename T> void romp_device::load(offs_t address, std::function<void(
 	case 0xfc: // mc68881 assist mode
 	case 0xfd: // mc68881 non-assist mode
 	case 0xfe: // afpa dma
-	case 0xff: // fpa
 		program_check(PCS_PCK | PCS_DAE);
+		break;
+	case 0xff: // fpa
+		if constexpr (sizeof(T) == 4)
+		{
+			u32 value = 0;
+			if (m_fpa && m_fpa->fpa_load(address, value, m_scr[ICS] & ICS_US))
+			{
+				f(value);
+				break;
+			}
+		}
+		fpa_exception();
 		break;
 
 	case 0xf1:
@@ -1395,9 +1413,15 @@ template <typename T> void romp_device::store(offs_t address, T data, bool mask)
 
 	case 0xfc: // mc68881 assist mode
 	case 0xfd: // mc68881 non-assist mode
-	case 0xfe: // afpa dma
+	case 0xfe: // afpa dma (the data is the memory address of the operands, transferred in the current mode)
+		if (sizeof(T) != 4 || !m_fpa || !m_fpa->fpa_dma(address, u32(data), m_scr[ICS] & ICS_US,
+			[this, mode](offs_t a, u32 &d) { return m_mmu->mem_load(a, d, ~u32(0), mode); },
+			[this, mode](offs_t a, u32 d) { return m_mmu->mem_store(a, d, ~u32(0), mode); }))
+			fpa_exception();
+		break;
 	case 0xff: // fpa
-		program_check(PCS_PCK | PCS_DAE);
+		if (sizeof(T) != 4 || !m_fpa || !m_fpa->fpa_store(address, u32(data), m_scr[ICS] & ICS_US))
+			fpa_exception();
 		break;
 
 	case 0xf1:

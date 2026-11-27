@@ -111,6 +111,12 @@ void mc6844_device::device_start()
 	// set our instruction counter
 	set_icountptr(m_icount);
 
+	save_item(STRUCT_MEMBER(m_m6844_channel, active));
+	save_item(STRUCT_MEMBER(m_m6844_channel, address));
+	save_item(STRUCT_MEMBER(m_m6844_channel, counter));
+	save_item(STRUCT_MEMBER(m_m6844_channel, control));
+	save_item(STRUCT_MEMBER(m_m6844_channel, start_address));
+	save_item(STRUCT_MEMBER(m_m6844_channel, start_counter));
 	save_item(NAME(m_m6844_priority));
 	save_item(NAME(m_m6844_interrupt));
 	save_item(NAME(m_m6844_chain));

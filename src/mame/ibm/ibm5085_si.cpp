@@ -26,6 +26,7 @@ ibm5085_si_device::ibm5085_si_device(machine_config const &mconfig, char const *
 	, m_dma(*this, "dma")
 	, m_sdlc(*this, "sdlc")
 	, m_link(*this, "link")
+	, m_config(*this, "CONFIG")
 {
 }
 
@@ -72,13 +73,20 @@ void ibm5085_si_device::device_add_mconfig(machine_config &config)
 	m_sdlc->out_drqi().set(m_dma, FUNC(mc6844_device::dreq_w<2>));
 	m_sdlc->out_dtr().set([this] (int state) { m_dtr = state; update_modem(); });
 	m_sdlc->set_frame_tx_callback(FUNC(ibm5085_si_device::link_tx));
-	m_sdlc->out_line().set([this] (u16 data) { if (wrapped()) m_sdlc->line_w(data); });
+	// wrapped, the line output loops back; otherwise the characters go onto the link as they are sent
+	m_sdlc->out_line().set([this] (u16 data) { if (wrapped()) m_sdlc->line_w(data); else m_linkio->stream_line(data); });
 
 	BITBANGER(config, m_link, 0);
 }
 
 void ibm5085_si_device::cpu_map(address_map &map)
 {
+	// Everything the board doesn't decode itself goes out on the backplane as a bus master (the SI
+	// firmware posts the received broadcast and the link counters into AP memory, e.g. $21E6A)
+	map(0x000800, 0xfeffff).lrw16(
+		NAME([this] (offs_t offset, u16 mem_mask) { return m_bus_r(offset + 0x800 / 2, mem_mask); }),
+		NAME([this] (offs_t offset, u16 data, u16 mem_mask) { m_bus_w(offset + 0x800 / 2, data, mem_mask); }));
+
     map(0xfcf000, 0xfcf001).w(FUNC(ibm5085_si_device::doorbell_w)).umask16(0x00ff);
 
 	map(0xff0000, 0xff3fff).rom().region("rom", 0);
@@ -100,13 +108,10 @@ void ibm5085_si_device::cpu_map(address_map &map)
 	map(0xffa008, 0xffa00f).w(FUNC(ibm5085_si_device::latch_w));
 
 	// Page 0: 000-7FF is local SRAM (vectors, variables, the reset stack at $700; the power-on test
-	// covers exactly this range). 800-FFF reaches the host's 000800-000FFF over the backplane: the
-	// SI firmware's host mailbox is at $B00-$B45, where the AP microcode posts commands ($B40) in
-	// its own lower DRAM and reads results ($B00, $B20).
+	// covers exactly this range). From 800 up it is the backplane: the SI firmware's host mailbox is
+	// at $B00-$B45, where the AP microcode posts commands ($B40) in its own lower DRAM and reads
+	// results ($B00, $B20).
 	map(0x000000, 0x0007ff).bankrw(m_page0_bank);
-	map(0x000800, 0x000fff).lrw16(
-		NAME([this] (offs_t offset, u16 mem_mask) { return m_bus_r(offset + 0x800 / 2, mem_mask); }),
-		NAME([this] (offs_t offset, u16 data, u16 mem_mask) { m_bus_w(offset + 0x800 / 2, data, mem_mask); }));
 
     map(0x000000, 0x000007).view(m_bootvect);
 	m_bootvect[0](0x000000, 0x000007).rom().region("rom", 0);
@@ -152,9 +157,9 @@ void ibm5085_si_device::device_start()
 	save_item(NAME(m_dtr));
 	save_item(NAME(m_dma_channel));
 	save_item(NAME(m_link_connected));
-	save_item(NAME(m_link_escape));
 
 	m_poll = timer_alloc(FUNC(ibm5085_si_device::link_poll), this);
+	m_linkio = std::make_unique<sdlc_bitbanger_link>(*m_link);
 
     // HACK: MAME's 68010 doesn't implement instruction continuation when returning
 	// from a format $8 frame. The CPU check at FF35EE relies on it: its 68010 path
@@ -166,6 +171,11 @@ void ibm5085_si_device::device_start()
 		m_rom[0x3618 / 2] = 0x0002;
         m_rom[0x3ffe / 2] = 0x93ab;     // New checksum
 	}
+}
+
+void ibm5085_si_device::device_post_load()
+{
+	m_linkio->wait_peer();
 }
 
 void ibm5085_si_device::device_reset()
@@ -183,8 +193,20 @@ void ibm5085_si_device::device_reset()
 
 	// the 5088 protocol expects quick responses, poll the link often
 	m_poll->adjust(attotime::from_usec(25), 0, attotime::from_usec(25));
-	m_link_frame.clear();
-	m_link_escape = false;
+	m_linkio->reset();
+	m_linkio->set_sync(BIT(m_config->read(), 0));
+}
+
+static INPUT_PORTS_START(ibm5085_si)
+	PORT_START("CONFIG")
+	PORT_CONFNAME(0x01, 0x01, "Link timing")
+	PORT_CONFSETTING(0x00, "Free running")
+	PORT_CONFSETTING(0x01, "Locked to the RT PC emulator")
+INPUT_PORTS_END
+
+ioport_constructor ibm5085_si_device::device_input_ports() const
+{
+	return INPUT_PORTS_NAME(ibm5085_si);
 }
 
 // RESET instruction resets the link peripherals
@@ -229,31 +251,17 @@ void ibm5085_si_device::update_modem()
 	}
 	else
 	{
-		m_sdlc->dsr_w(m_link_connected);
-		m_sdlc->cd_w(m_link_connected);
+		// PLACEHOLDER: the coax interface's modem inputs are unknown. Asserting DSR and CD while a link
+		// is attached fails the AP's group 5 line test (LED 50), so leave them off.
+		m_sdlc->dsr_w(0);
+		m_sdlc->cd_w(0);
 		m_sdlc->ri_w(0);
 	}
 }
 
 void ibm5085_si_device::link_tx(std::vector<u8> const &frame)
 {
-	// wrapped frames do not reach the line
-	if (wrapped() || !m_link->exists())
-		return;
-
-	// asynchronous HDLC style framing, compatible with the 5080 Attachment Adapter's link
-	m_link->output(0x7e);
-	for (u8 const data : frame)
-	{
-		if (data == 0x7e || data == 0x7d)
-		{
-			m_link->output(0x7d);
-			m_link->output(data ^ 0x20);
-		}
-		else
-			m_link->output(data);
-	}
-	m_link->output(0x7e);
+	// the characters were already streamed onto the link (out_line)
 }
 
 TIMER_CALLBACK_MEMBER(ibm5085_si_device::link_poll)
@@ -265,29 +273,10 @@ TIMER_CALLBACK_MEMBER(ibm5085_si_device::link_poll)
 		update_modem();
 	}
 
-	if (!connected)
-		return;
-
-	u8 buffer[256];
-	u32 const length = m_link->input(buffer, sizeof(buffer));
-	for (u32 i = 0; i < length; i++)
-	{
-		u8 const data = buffer[i];
-		if (data == 0x7e)
-		{
-			if (!m_link_frame.empty() && !wrapped())
-				m_sdlc->rx_frame(m_link_frame.data(), m_link_frame.size());
-			m_link_frame.clear();
-			m_link_escape = false;
-		}
-		else if (data == 0x7d)
-			m_link_escape = true;
-		else
-		{
-			m_link_frame.push_back(m_link_escape ? (data ^ 0x20) : data);
-			m_link_escape = false;
-		}
-	}
+	m_linkio->poll_stream(
+			[this] (u8 data) { if (!wrapped()) m_sdlc->rx_byte(data); },
+			[this] () { if (!wrapped()) m_sdlc->rx_end(); },
+			[this] () { if (!wrapped()) m_sdlc->rx_abort(); });
 }
 
 void ibm5085_si_device::doorbell_w(u8 data)

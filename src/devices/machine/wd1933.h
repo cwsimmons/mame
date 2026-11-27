@@ -44,6 +44,10 @@ public:
 	// queue a frame received from the line (address, control, and
 	// information fields, excluding FCS and flags)
 	void rx_frame(u8 const *data, unsigned length);
+	// a frame arriving one character at a time (FCS appended at the end)
+	void rx_byte(u8 data);
+	void rx_end();
+	void rx_abort();
 
 	// character-level line interface: the transmitter output is presented
 	// on out_line() as each character (or frame end/abort) is sent, and may
@@ -205,6 +209,8 @@ private:
 	bool m_rx_ovr;
 	unsigned m_rx_count;
 	u16 m_rx_crc;
+	bool m_rx_streaming;
+	u16 m_rx_stream_crc;
 	std::deque<u16> m_rx_queue;
 };
 

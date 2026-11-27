@@ -169,6 +169,8 @@ void ibm5085_dp_device::device_start()
 	save_item(NAME(m_dispsel));
 	save_item(NAME(m_copy_active));
 	save_item(NAME(m_copy_done));
+	save_item(NAME(m_pend9f));
+	save_item(NAME(m_linebuf));
 	save_item(NAME(m_stack));
 	save_item(NAME(m_depth));
 	save_item(NAME(m_taken));
@@ -914,10 +916,8 @@ bool ibm5085_dp_device::cond(u16 const *f)
 	case 0x1b: v = m_cur.z; break;                   // live Z of the current word
 	case 0x1c: v = m_cur.n; break;                   // live N of the current word
 	case 0x1d:
-		// U43 IO6 (PAL16P8) -> U34 E13: the list order-word detect, not a timer. U43 sees DB15:8, MAC P33/P32,
-		// U127 6Q ($45 bit 14) and the bank strobes, but no clock. Fitted to $10B's sweep of DB15:8: 1 exactly
-		// for $28/$2A/$2C/$2E with $45 bit 14 clear, never with it set (orders are $2Axx).
-		// PLACEHOLDER until the U43 dump (the role of P32/P33 is unknown)
+		// U43 IO6 (PAL16P8) -> U34 E13: the list order-word detect. Confirmed by the U43 dump (DP_U43.JED):
+		// o14 = /DB8 & DB11 & /DB12 & DB13 & /DB14 & /DB15 & /($45 bit 14), DB9/DB10 don't care
 		v = ((((m_db_driven ? m_db : m_ylat) >> 8) & 0xf9) == 0x28 && !BIT(m_ctl45, 14)) ? 1 : 0;
 		break;
 	case 0x1e: v = BIT(m_clip_out, 13); break;       // clipper: trivial accept
@@ -1095,6 +1095,20 @@ void ibm5085_dp_device::bus(u16 const *f)
 			m_fb_addr = (m_fb_addr + 1) & 0x3fff;
 		}
 		bool is_char = false;
+		if (BIT(m_ctl45, 5) && ((m_ctl45 >> 9) & 3) == 1 && BIT(m_ctl45, 2) && !BIT(m_ports[0x1003], 12) && !BIT(m_ports[0x1003], 14) && dx > 0 && dy == 0)
+		{
+			// $45 bits 10:9 = 01 outside read-back and stream mode: the span copies the line buffer that the last
+			// stream writes ($11) filled. The 2A8D block fill (256-colour test) stream-writes one row and copies it
+			// to the others with $B227 spans (code E). Fitted 2026-11-25, PLACEHOLDER: the buffer's real form and
+			// whether other vector shapes use it are unknown.
+			u8 const prot = m_ports[0x10];
+			for (int i = 0; i < dx; i++)
+			{
+				int const x = (m_vg_pos[0] + i) & 0xfff, y = m_vg_pos[1] & 0xfff;
+				u8 &p = vpm(vpm_addr(x, y));
+				p = (p & prot) | (rop(p, m_linebuf[x & 0x7ff]) & ~prot);
+			}
+		}
 		if (BIT(m_ctl45, 5) && BIT(m_ctl45, 10) && !BIT(m_ports[0x1003], 12))   // $1003 bit 12 = read-back mode, no drawing ($121)
 		{
 			// draw the vector's pixels in the colour in port $11, planes protected by port $10 ($117 subtest 6).
@@ -1260,6 +1274,16 @@ void ibm5085_dp_device::bus(u16 const *f)
 	// the prefetched list word. The real prefetches ($0253, $024F) and the diagnostics' reads use LL = 10.
 	// Fitted 2026-11-25 (PLACEHOLDER until the read-cycle decode is traced).
 	bool const noread = (f[5] & 6) == 6;
+	// A $9F word (address load with LL = 11) starts a read that lands at the end of the next word, unless that
+	// word loads write data ($34-$37): almost every $9F sets the address of a write, and the 2AAE/2AAF handlers
+	// must not disturb the read latch. The 2AD0 palette loop needs the read ($3C08 -> $3C0A writes the third
+	// colour). Fitted 2026-11-25, PLACEHOLDER.
+	if (m_pend9f >= 0)
+	{
+		if (!(sel == 3 && !BIT(f3, 0)))
+			m_rdata = mem_r(m_pend9f);
+		m_pend9f = -1;
+	}
 	if (m_pending >= 0 && wait)
 	{
 		newdata = mem_r(m_pending);
@@ -1273,6 +1297,8 @@ void ibm5085_dp_device::bus(u16 const *f)
 			newdata = mem_r(addr);
 			have = true;
 		}
+		else
+			m_pend9f = addr;
 	}
 	else if (sel == 9 && BIT(bf, 3))
 		m_pending = addr;
@@ -2111,6 +2137,7 @@ void ibm5085_dp_device::port_w(u16 port, u16 data)
 		u8 const prot = m_ports[0x10];
 		u8 &p = vpm(vpm_addr(m_wr_x, m_vg_pos[1]));
 		p = (p & prot) | (rop(p, data) & ~prot);
+		m_linebuf[m_wr_x & 0x7ff] = data;           // also kept for mode 01 spans
 		LOGMASKED(LOG_PIX, "stream %03x,%03x = %02x\n", m_wr_x, m_vg_pos[1], p);
 		m_wr_x = (m_wr_x + 1) & 0xfff;              // own pointer: a $75 span set-up does not move it
 	}

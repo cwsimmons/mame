@@ -9,6 +9,7 @@
 #include "imagedev/floppy.h"
 #include "machine/am9516.h"
 #include "machine/mc6844.h"
+#include "machine/sdlc_link.h"
 #include "machine/wd1933.h"
 #include "imagedev/bitbngr.h"
 
@@ -31,6 +32,8 @@ protected:
 	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD;
 	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
+	virtual void device_post_load() override;
+	virtual ioport_constructor device_input_ports() const override ATTR_COLD;
 
 private:
 	void cpu_map(address_map &map) ATTR_COLD;
@@ -66,14 +69,14 @@ private:
 	required_device<mc6844_device> m_dma;
 	required_device<wd1935_device> m_sdlc;
 	required_device<bitbanger_device> m_link;
+	required_ioport m_config;
 	emu_timer *m_poll = nullptr;
 
 	u8 m_latch = 0;             // line control latch FFA008-FFA00F
 	int m_dtr = 0;              // WD1935 DTR output
 	u8 m_dma_channel = 0;       // channel of the current 6844 transfer
 	bool m_link_connected = false;
-	bool m_link_escape = false;
-	std::vector<u8> m_link_frame;
+	std::unique_ptr<sdlc_bitbanger_link> m_linkio;
 
 	void latch_w(offs_t offset, u8 data);
 	bool wrapped() const { return BIT(m_latch, 2); }

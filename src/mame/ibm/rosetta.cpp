@@ -218,8 +218,15 @@ void rosetta_device::device_start()
 
 	m_rca = std::make_unique<u8[]>(2048);
 
-	//save_pointer(NAME(m_ram), m_ram_size);
-	//save_pointer(NAME(m_ecc), m_ram_size);
+	// allocate the largest configuration here so the contents can be saved (the size in use is set at reset)
+	u32 const max_size = (ram_sizes[4] + ram_sizes[4]) << 8;
+	m_ram = std::make_unique<u32[]>(max_size);
+	m_ecc = std::make_unique<u8[]>(max_size);
+	m_ram_size = 0;
+
+	save_pointer(NAME(m_ram), max_size);
+	save_pointer(NAME(m_ecc), max_size);
+	save_item(NAME(m_ram_size));
 	save_pointer(NAME(m_rca), 2048);
 
 	m_mem_space->specific(m_mem);
@@ -227,7 +234,7 @@ void rosetta_device::device_start()
 
 void rosetta_device::device_reset()
 {
-	if (m_ram == nullptr)
+	if (!m_ram_size)
 	{
 		// RAM size is sum of amount installed in slot C and D in doublewords
 		// TODO: hole for 1M/4M memory boards
@@ -238,9 +245,6 @@ void rosetta_device::device_reset()
 		//   4/4 rams 16M hole 4M
 		u8 const mcr = m_mcr->read();
 		m_ram_size = (ram_sizes[BIT(mcr, 0, 3)] + ram_sizes[BIT(mcr, 4, 3)]) << 8;
-
-		m_ram = std::make_unique<u32[]>(m_ram_size);
-		m_ecc = std::make_unique<u8[]>(m_ram_size);
 	}
 
 	m_mear_lock = UNLOCKED;
@@ -253,6 +257,7 @@ void rosetta_device::device_reset()
 
 void rosetta_device::device_post_load()
 {
+	config_map();
 	config_tlb();
 }
 

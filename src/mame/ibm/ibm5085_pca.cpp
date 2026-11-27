@@ -212,13 +212,14 @@ void ibm5085_pca_device::kbd_received(u8 data)
 	LOGMASKED(LOG_TRAFFIC, "%10.4f kbd -> AP 0x%02x\n", machine().time().as_double(), data);
 	// PLACEHOLDER: the RT PC keyboard sends a break (F0 xx) for every key, but the operational microcode
 	// expects typing keys make-only, as on the 5080 keyboard (ibm5085_kbd.py sends them that way): with
-	// breaks every digit is typed twice. Only the modifiers keep their breaks (the AP tracks Alt in $CD9).
+	// breaks every digit is typed twice, and a break after a key locks the keyboard. Only the modifiers keep
+	// their breaks (the AP tracks Alt in $CD9).
 	if (m_kbd_break)
 	{
 		m_kbd_break = false;
 		switch (data)
 		{
-		case 0x11: case 0x12: case 0x19: case 0x39: case 0x58: case 0x59:   // Ctrl, Shift, Alt (left/right)
+		case 0x11: case 0x12: case 0x19: case 0x39: case 0x59:   // Ctrl, Shift, Alt (left/right)
 			transmit_byte(0xf0);
 			transmit_byte(data);
 			break;
@@ -232,6 +233,10 @@ void ibm5085_pca_device::kbd_received(u8 data)
 		m_kbd_break = true;
 		return;
 	}
+	// PLACEHOLDER: the 5080 keyboard's Enter is $58 (ibm5085_kbd.py); the RT PC keyboard's Enter sends $5A, which
+	// the AP ignores. A break after a key locks the AP's keyboard ($DA62), so Enter must stay make-only.
+	if (data == 0x5a)
+		data = 0x58;
 	transmit_byte(data);
 }
 TIMER_CALLBACK_MEMBER(ibm5085_pca_device::kbd_queue_next)

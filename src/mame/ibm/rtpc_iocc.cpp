@@ -145,7 +145,8 @@ template <unsigned Channel> u16 rtpc_iocc_device::alt_r(offs_t offset, u16 mem_m
 			mode = rsc_mode::RSC_T;
 		}
 
-		if (!m_rsc->mem_load(address, data, mem_mask, mode) && !machine().side_effects_disabled())
+		// i/o channel byte lanes are swapped relative to system memory
+		if (!m_rsc->mem_load(address, data, swapendian_int16(mem_mask), mode) && !machine().side_effects_disabled())
 			dma_error(Channel, CSR_DEXK);
 
 		data = swapendian_int16(data);
@@ -188,7 +189,8 @@ template <unsigned Channel> void rtpc_iocc_device::alt_w(offs_t offset, u16 data
 		LOGMASKED(LOG_DMA, "alt_w %s 0x%06x tcw 0x%04x address 0x%08x data 0x%04x mask 0x%04x\n",
 			region ? "region" : "page", offset, tcw, address, data, mem_mask);
 
-		if (!m_rsc->mem_store(address, swapendian_int16(data), mem_mask, mode) && !machine().side_effects_disabled())
+		// i/o channel byte lanes are swapped relative to system memory
+		if (!m_rsc->mem_store(address, swapendian_int16(data), swapendian_int16(mem_mask), mode) && !machine().side_effects_disabled())
 			dma_error(Channel, CSR_DEXK);
 	}
 	else
@@ -225,6 +227,9 @@ bool rtpc_iocc_device::translate(int spacenum, offs_t &address, address_space *&
 
 template <typename T> bool rtpc_iocc_device::mem_load(offs_t address, T &data, rsc_mode const mode)
 {
+	// the IOCC forces A(1,0) to 00 on 32-bit and A(0) to 0 on halfword transfers (Technical Reference, I/O channel)
+	address &= ~offs_t(sizeof(T) - 1);
+
 	if ((mode & RSC_U) && !(m_ccr & CCR_MMP))
 	{
 		LOG("load mem protection violation (%s)\n", machine().describe_context());
@@ -248,6 +253,9 @@ template <typename T> bool rtpc_iocc_device::mem_load(offs_t address, T &data, r
 
 template <typename T> bool rtpc_iocc_device::mem_store(offs_t address, T data, rsc_mode const mode)
 {
+	// the IOCC forces A(1,0) to 00 on 32-bit and A(0) to 0 on halfword transfers (Technical Reference, I/O channel)
+	address &= ~offs_t(sizeof(T) - 1);
+
 	if ((mode & RSC_U) && !(m_ccr & CCR_MMP))
 	{
 		LOG("store mem protection violation (%s)\n", machine().describe_context());
@@ -278,6 +286,9 @@ template <typename T> bool rtpc_iocc_device::mem_store(offs_t address, T data, r
 
 template <typename T> bool rtpc_iocc_device::mem_modify(offs_t address, std::function<T(T)> f, rsc_mode const mode)
 {
+	// the IOCC forces A(1,0) to 00 on 32-bit and A(0) to 0 on halfword transfers (Technical Reference, I/O channel)
+	address &= ~offs_t(sizeof(T) - 1);
+
 	if ((mode & RSC_U) && !(m_ccr & CCR_MMP))
 	{
 		LOG("modify mem protection violation (%s)\n", machine().describe_context());

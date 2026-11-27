@@ -8,6 +8,26 @@
 
 #include "rsc.h"
 
+// a floating-point accelerator on the processor channel: loads and stores in segments FE and FF are
+// its commands (the address carries the command, the data the operand)
+class romp_fpa_interface
+	: public device_interface
+{
+public:
+	romp_fpa_interface(machine_config const &mconfig, device_t &device)
+		: device_interface(device, "romp_fpa_interface")
+	{
+	}
+	virtual ~romp_fpa_interface() = default;
+
+	// false raises a program check
+	virtual bool fpa_load(offs_t address, u32 &data, bool unprivileged) = 0;
+	virtual bool fpa_store(offs_t address, u32 data, bool unprivileged) = 0;
+	// segment FE store: data is a memory address, accessed with the supplied functions
+	virtual bool fpa_dma(offs_t address, u32 data, bool unprivileged,
+		std::function<bool(offs_t, u32 &)> mem_load, std::function<bool(offs_t, u32)> mem_store) = 0;
+};
+
 class romp_device : public cpu_device
 {
 public:
@@ -15,6 +35,7 @@ public:
 
 	template <typename T> void set_mmu(T &&tag) { m_mmu.set_tag(std::forward<T>(tag)); }
 	template <typename T> void set_iou(T &&tag) { m_iou.set_tag(std::forward<T>(tag)); }
+	template <typename T> void set_fpa(T &&tag) { m_fpa.set_tag(std::forward<T>(tag)); }
 
 	void clk_w(int state);
 
@@ -49,6 +70,7 @@ private:
 	void interrupt_check();
 	void machine_check(u32 mcs);
 	void program_check(u32 pcs);
+	void fpa_exception();
 	void interrupt_enter(unsigned vector, u32 iar, u16 svc = 0);
 
 	// memory accessors
@@ -62,6 +84,7 @@ private:
 
 	required_device<rsc_cpu_interface> m_mmu;
 	required_device<rsc_bus_interface> m_iou;
+	optional_device<romp_fpa_interface> m_fpa;
 
 	// mame state
 	int m_icount;

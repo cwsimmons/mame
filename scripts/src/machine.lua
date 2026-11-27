@@ -4261,6 +4261,7 @@ if MACHINES["WD1933"] then
 	files {
 		MAME_DIR .. "src/devices/machine/wd1933.cpp",
 		MAME_DIR .. "src/devices/machine/wd1933.h",
+		MAME_DIR .. "src/devices/machine/sdlc_link.h",
 	}
 end
 

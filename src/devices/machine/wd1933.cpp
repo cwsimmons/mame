@@ -100,6 +100,8 @@ void wd1933_device::device_start()
 	save_item(NAME(m_rx_ovr));
 	save_item(NAME(m_rx_count));
 	save_item(NAME(m_rx_crc));
+	save_item(NAME(m_rx_streaming));
+	save_item(NAME(m_rx_stream_crc));
 }
 
 void wd1933_device::device_reset()
@@ -128,6 +130,8 @@ void wd1933_device::device_reset()
 	m_rx_ovr = false;
 	m_rx_count = 0;
 	m_rx_crc = 0xffff;
+	m_rx_streaming = false;
+	m_rx_stream_crc = 0xffff;
 	m_rx_queue.clear();
 
 	m_tx_timer->adjust(attotime::never);
@@ -254,9 +258,11 @@ void wd1933_device::cr1_w(u8 data)
 			if (m_tx_state != TX_FCS)
 				set_drqo(!m_thr_full);
 		}
-		else if ((changed & (CR1_TC | CR1_ACTT)))
+		else if ((changed & (CR1_TC | CR1_ACTT)) || tc() == TC_FLAG || tc() == TC_ABORT)
 		{
-			// abort, flag, or fcs command
+			// abort, flag, or fcs command; rewriting a flag or abort command issues it again (the 5085 SI
+			// sends its opening flags as four separate flag commands, each ended by a transmit-complete
+			// interrupt, FF2700)
 			m_tx_cmd = true;
 			set_drqo(false);
 		}
@@ -522,6 +528,50 @@ void wd1933_device::rx_frame(u8 const *data, unsigned length)
 	m_rx_queue.push_back(RX_BYTE | (crc & 0xff));
 	m_rx_queue.push_back(RX_BYTE | (crc >> 8));
 	m_rx_queue.push_back(RX_END);
+
+	if (m_rx_timer->expire().is_never())
+		m_rx_timer->adjust(char_time());
+}
+
+void wd1933_device::rx_byte(u8 data)
+{
+	if (self_test())
+		return;
+
+	if (!m_rx_streaming)
+	{
+		m_rx_streaming = true;
+		m_rx_stream_crc = 0xffff;
+	}
+	m_rx_queue.push_back(RX_BYTE | data);
+	m_rx_stream_crc = crc_update(m_rx_stream_crc, data);
+
+	if (m_rx_timer->expire().is_never())
+		m_rx_timer->adjust(char_time());
+}
+
+void wd1933_device::rx_end()
+{
+	if (self_test() || !m_rx_streaming)
+		return;
+
+	u16 const crc = ~m_rx_stream_crc;
+	m_rx_queue.push_back(RX_BYTE | (crc & 0xff));
+	m_rx_queue.push_back(RX_BYTE | (crc >> 8));
+	m_rx_queue.push_back(RX_END);
+	m_rx_streaming = false;
+
+	if (m_rx_timer->expire().is_never())
+		m_rx_timer->adjust(char_time());
+}
+
+void wd1933_device::rx_abort()
+{
+	if (self_test() || !m_rx_streaming)
+		return;
+
+	m_rx_queue.push_back(RX_ABORT);
+	m_rx_streaming = false;
 
 	if (m_rx_timer->expire().is_never())
 		m_rx_timer->adjust(char_time());
