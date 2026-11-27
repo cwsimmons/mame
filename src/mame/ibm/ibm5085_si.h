@@ -41,7 +41,7 @@ private:
 	required_device<m68010_device> m_cpu;
 	required_region_ptr<u16> m_rom;
 	required_shared_ptr<u16> m_sram;
-	memory_bank_creator m_page0_bank;  // 000000-0007FF -> SRAM offset 0x3000
+	memory_bank_creator m_page0_bank;  // 000000-0007FF -> SRAM offset 0x3800
 	memory_bank_creator m_ff8_bank;    // FF8000-FF8FFF -> SRAM offset 0x0000
     memory_view m_bootvect;
 	required_device<upd765a_device> m_fdc;

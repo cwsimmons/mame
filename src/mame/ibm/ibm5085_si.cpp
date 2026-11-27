@@ -4,7 +4,9 @@
 #include "emu.h"
 #include "ibm5085_si.h"
 
-#define VERBOSE (LOG_GENERAL)
+#define LOG_LATCH (1U << 1)   // line latch changes (one per transmitted frame)
+
+//#define VERBOSE (LOG_GENERAL)
 #include "logmacro.h"
 
 DEFINE_DEVICE_TYPE(IBM5085_SI, ibm5085_si_device, "ibm5085_si", "IBM 5085 SI Board")
@@ -145,7 +147,12 @@ void ibm5085_si_device::dma_map(address_map &map)
 
 void ibm5085_si_device::device_start()
 {
-	m_page0_bank->set_base(&m_sram[0x3000 / 2]);
+	// PLACEHOLDER (fitted to the firmware 2026-11-27, the SRAM decode is not traced): page 0 is the top 2K of the
+	// 16K SRAM. With the 16K part ($3CB set by the $FF8800/$FFC800 probe) the receive ring runs $FFC802-$FFF000,
+	// a frame starting below $F000 may run on up to 2K past it ($FF3A80), and transmit frames are built just
+	// below the receive pointer, down into $FFC000 ($FF2C62). That leaves only $FFF800-$FFFFFF for page 0
+	// (vectors, variables, stacks).
+	m_page0_bank->set_base(&m_sram[0x3800 / 2]);
 	m_ff8_bank->set_base(&m_sram[0x0000 / 2]);
 
     m_boot_timer = timer_alloc(FUNC(ibm5085_si_device::boot_timeout), this);
@@ -235,7 +242,7 @@ void ibm5085_si_device::latch_w(offs_t offset, u8 data)
 
 	if (old != m_latch)
 	{
-		LOG("line latch %02x (%s)\n", m_latch, machine().describe_context());
+		LOGMASKED(LOG_LATCH, "line latch %02x (%s)\n", m_latch, machine().describe_context());
 		update_modem();
 	}
 }
