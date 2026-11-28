@@ -199,6 +199,7 @@ void ibm5085_dp_device::device_start()
 	save_item(NAME(m_my));
 	save_item(NAME(m_msigned));
 	save_item(NAME(m_mp));
+	save_item(NAME(m_mbase));
 	save_item(NAME(m_macc));
 	save_item(NAME(m_cycles));
 	save_item(NAME(m_ns));
@@ -288,6 +289,7 @@ void ibm5085_dp_device::reset_core()
 	m_clip_prev = 0x3f;
 	m_clip_out = 0;
 	m_mx = m_my = 0;
+	m_mbase = 0;
 	m_msigned = 0;
 	m_mp = 0;
 	m_macc = 0;
@@ -346,7 +348,7 @@ void ibm5085_dp_device::fetch_word(u16 a, u16 *f) const
 	// f4 = GG SSS LL W: LL (bits 2:1) only sets the cycle length and W = 0 only stalls the clock until the
 	// host is ready, so the strobes are decoded with LL = 10 and W = 1. The operational microcode uses other
 	// lengths ($47 = $45 control register, $17/$57 port strobes) and W = 0 on strobes ($58/$5E = page 0 on
-	// the jumps back to the idle loop at $0250). The register group still needs W = 1 (f[5] bit 0).
+	// the jumps back to the idle loop at $0250). The register group ignores W as well: U3 only sees f3[0] and f4[7:3].
 	// f[5] keeps the raw byte for the cycle length.
 	f[5] = m_cs_bytes[bank * 0x2000 + i];
 	f[4] = (f[5] & 0xf8) | 0x05;
@@ -702,7 +704,7 @@ ibm5085_dp_device::flags_t ibm5085_dp_device::alu(u16 const *f)
 	if ((m_trace & 4) && oeb_n && dbsel == 3)
 		logerror("s %03x = %04x\n", spa, m_sp[spa]);
 	m_db_driven = !oeb_n || dbsel <= 3;
-	if (BIT(f3, 0) && BIT(f[5], 0) && (f[4] & 0x87) == 0x85 && f[4] != 0xfd && oeb_n)
+	if (BIT(f3, 0) && (f[4] & 0x87) == 0x85 && f[4] != 0xfd && oeb_n)
 	{
 		m_db = ureg_r((f[4] >> 3) & 15);      // register group read onto DB
 		m_db_driven = true;
@@ -1032,7 +1034,7 @@ void ibm5085_dp_device::bus(u16 const *f)
 	u8 const sel = bf >> 4;
 	u16 const f3 = f[3];
 
-	if (BIT(f3, 0) && BIT(f[5], 0) && (bf & 7) == 5 && bf != 0xfd)
+	if (BIT(f3, 0) && (bf & 7) == 5 && bf != 0xfd)
 	{
 		// internal register group: byte bit 7 = 0 writes register byte[6:3] from Y
 		if (!BIT(bf, 7))
@@ -1067,18 +1069,21 @@ void ibm5085_dp_device::bus(u16 const *f)
 	switch (bf)
 	{
 	case 0x3d:
-		// multiplier: X <- Y bus, Y <- DB; f3[14] accumulates (pipelined), f3[5] signed
+		// multiplier: X <- Y bus, Y <- DB, f3[5] signed. The accumulate control (f3[14]) is latched with the
+		// operands: this product starts the sum (0) or is added to it (1), and the output register gets the
+		// previous sum. $05 outputs base + X * Y. The 3-D transform's dot products ($1083-$1086: three loads,
+		// then $05) need this; the old "05 = X * Y" lost all but the last term. Diagnostics unchanged (dpsim
+		// MAC_LATCHED). PLACEHOLDER (fitted 2026-11-27)
 		m_mx = m_y;
 		m_my = m_db;
 		m_msigned = BIT(f3, 5);
 		if (BIT(f3, 14))
-		{
 			m_mp = u32(m_macc);
-			m_macc += mul_product();
-		}
+		m_mbase = BIT(f3, 14) ? m_macc : 0;
+		m_macc = m_mbase + mul_product();
 		break;
 	case 0x05:
-		m_macc = mul_product();
+		m_macc = m_mbase + mul_product();
 		m_mp = u32(m_macc);
 		break;
 	case 0x4d:

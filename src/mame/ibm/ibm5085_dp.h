@@ -127,6 +127,7 @@ private:
 	u8 m_msigned;
 	u32 m_mp;
 	s64 m_macc;
+	s64 m_mbase;                      // accumulator base latched by the last $3D
 
 	// timing
 	u64 m_cycles;
