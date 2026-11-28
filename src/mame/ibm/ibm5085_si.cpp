@@ -76,7 +76,7 @@ void ibm5085_si_device::device_add_mconfig(machine_config &config)
 	m_sdlc->out_dtr().set([this] (int state) { m_dtr = state; update_modem(); });
 	m_sdlc->set_frame_tx_callback(FUNC(ibm5085_si_device::link_tx));
 	// wrapped, the line output loops back; otherwise the characters go onto the link as they are sent
-	m_sdlc->out_line().set([this] (u16 data) { if (wrapped()) m_sdlc->line_w(data); else m_linkio->stream_line(data); });
+	m_sdlc->out_line().set([this] (u16 data) { if (wrapped()) m_sdlc->line_w(data); else if (!m_split) m_linkio->stream_line(data); });
 
 	BITBANGER(config, m_link, 0);
 }
@@ -169,6 +169,9 @@ void ibm5085_si_device::device_start()
 
 	m_poll = timer_alloc(FUNC(ibm5085_si_device::link_poll), this);
 	m_linkio = std::make_unique<sdlc_bitbanger_link>(*m_link);
+	m_stand_in = std::make_unique<sdlc_primary_stand_in>(*m_link, machine(),
+			[this] (std::vector<u8> const &frame) { if (!wrapped()) m_sdlc->rx_frame(frame.data(), frame.size()); },
+			[this] (std::string const &text) { LOG("%s", text); });
 
     // HACK: MAME's 68010 doesn't implement instruction continuation when returning
 	// from a format $8 frame. The CPU check at FF35EE relies on it: its 68010 path
@@ -185,6 +188,7 @@ void ibm5085_si_device::device_start()
 void ibm5085_si_device::device_post_load()
 {
 	m_linkio->wait_peer();
+	m_stand_in->reset();
 }
 
 void ibm5085_si_device::device_reset()
@@ -202,15 +206,19 @@ void ibm5085_si_device::device_reset()
 
 	// the 5088 protocol expects quick responses, poll the link often
 	m_poll->adjust(attotime::from_usec(25), 0, attotime::from_usec(25));
+	m_split = (m_config->read() & 3) == 2;
 	m_linkio->reset();
-	m_linkio->set_sync(BIT(m_config->read(), 0));
+	m_linkio->set_sync(!m_split && BIT(m_config->read(), 0));
+	m_stand_in->reset();
+	m_stand_in->set_char_time(attotime::from_hz(m_sdlc->clock()) * 8);
 }
 
 static INPUT_PORTS_START(ibm5085_si)
 	PORT_START("CONFIG")
-	PORT_CONFNAME(0x01, 0x01, "Link timing")
-	PORT_CONFSETTING(0x00, "Free running")
-	PORT_CONFSETTING(0x01, "Locked to the RT PC emulator")
+	PORT_CONFNAME(0x03, 0x02, "Link")
+	PORT_CONFSETTING(0x02, "Local acknowledgement")
+	PORT_CONFSETTING(0x01, "Raw frames, timing locked to the RT PC emulator")
+	PORT_CONFSETTING(0x00, "Raw frames, free running")
 INPUT_PORTS_END
 
 ioport_constructor ibm5085_si_device::device_input_ports() const
@@ -270,7 +278,9 @@ void ibm5085_si_device::update_modem()
 
 void ibm5085_si_device::link_tx(std::vector<u8> const &frame)
 {
-	// the characters were already streamed onto the link (out_line)
+	if (m_split && !wrapped())
+		m_stand_in->tx_frame(frame);
+	// otherwise the characters were already streamed onto the link (out_line)
 }
 
 TIMER_CALLBACK_MEMBER(ibm5085_si_device::link_poll)
@@ -280,6 +290,12 @@ TIMER_CALLBACK_MEMBER(ibm5085_si_device::link_poll)
 	{
 		m_link_connected = connected;
 		update_modem();
+	}
+
+	if (m_split)
+	{
+		m_stand_in->poll();
+		return;
 	}
 
 	m_linkio->poll_stream(

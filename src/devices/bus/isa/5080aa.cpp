@@ -45,8 +45,12 @@
  * The serial link is exposed through a bitbanger using asynchronous HDLC
  * style framing (0x7e flags, 0x7d escape, FCS omitted), so that frames can
  * be exchanged with an external program or bridge to real hardware, or with
- * the ibm5085 driver. With "Link timing" locked, both emulators also exchange
- * time tokens and keep their emulated clocks together (machine/sdlc_link.h).
+ * the ibm5085 driver. With "Link" set to local acknowledgement (the default)
+ * the card's frames go to a stand-in for the 5085s, which answers polls in
+ * this machine's emulated time and holds the emulation while a real answer is
+ * fetched from the far end (machine/sdlc_split.h). The older modes send the
+ * raw frames, and with timing locked both emulators also exchange time tokens
+ * and keep their emulated clocks together (machine/sdlc_link.h).
  *
  * Sources:
  *  - Reverse engineering of the 5080 attachment adapter AIX and DOS device
@@ -127,7 +131,7 @@ void isa16_5080aa_device::device_add_mconfig(machine_config &config)
 			// go onto the link as they are sent
 			if (BIT(m_latch, 6))
 				m_sdlc->line_w(data);
-			else
+			else if (!m_split)
 				m_linkio->stream_line(data);
 		});
 
@@ -141,6 +145,9 @@ void isa16_5080aa_device::device_start()
 	m_timer = timer_alloc(FUNC(isa16_5080aa_device::timer_tick), this);
 	m_poll = timer_alloc(FUNC(isa16_5080aa_device::link_poll), this);
 	m_linkio = std::make_unique<sdlc_bitbanger_link>(*m_link);
+	m_stand_in = std::make_unique<sdlc_station_stand_in>(*m_link, machine(),
+			[this] (std::vector<u8> const &frame) { if (!BIT(m_latch, 6)) m_sdlc->rx_frame(frame.data(), frame.size()); },
+			[this] (std::string const &text) { LOGMASKED(LOG_LINK, "%s", text); });
 
 	save_item(NAME(m_host_irq));
 	save_item(NAME(m_host_ie));
@@ -160,6 +167,7 @@ void isa16_5080aa_device::device_start()
 void isa16_5080aa_device::device_post_load()
 {
 	m_linkio->wait_peer();
+	m_stand_in->reset();
 }
 
 void isa16_5080aa_device::device_reset()
@@ -195,15 +203,19 @@ void isa16_5080aa_device::device_reset()
 	// link often (this only works with emulation running near real time)
 	m_poll->adjust(attotime::from_usec(25), 0, attotime::from_usec(25));
 
+	m_split = (m_config->read() & 3) == 2;
 	m_linkio->reset();
-	m_linkio->set_sync(BIT(m_config->read(), 0));
+	m_linkio->set_sync(!m_split && BIT(m_config->read(), 0));
+	m_stand_in->reset();
+	m_stand_in->set_char_time(attotime::from_hz(m_sdlc->clock()) * 8);
 }
 
 static INPUT_PORTS_START(5080aa)
 	PORT_START("CONFIG")
-	PORT_CONFNAME(0x01, 0x01, "Link timing")
-	PORT_CONFSETTING(0x00, "Free running")
-	PORT_CONFSETTING(0x01, "Locked to the 5085 emulator")
+	PORT_CONFNAME(0x03, 0x02, "Link")
+	PORT_CONFSETTING(0x02, "Local acknowledgement")
+	PORT_CONFSETTING(0x01, "Raw frames, timing locked to the 5085 emulator")
+	PORT_CONFSETTING(0x00, "Raw frames, free running")
 INPUT_PORTS_END
 
 ioport_constructor isa16_5080aa_device::device_input_ports() const
@@ -466,7 +478,10 @@ void isa16_5080aa_device::link_tx(std::vector<u8> const &frame)
 	if (BIT(m_latch, 6))
 		return;
 
-	// the characters were already streamed onto the link (out_line)
+	if (m_split)
+		m_stand_in->tx_frame(frame);
+
+	// otherwise the characters were already streamed onto the link (out_line)
 	LOGMASKED(LOG_LINK, "link tx %u bytes address 0x%02x control 0x%02x\n", frame.size(), frame.size() > 0 ? frame[0] : 0, frame.size() > 1 ? frame[1] : 0);
 }
 
@@ -480,6 +495,12 @@ TIMER_CALLBACK_MEMBER(isa16_5080aa_device::link_poll)
 		m_link_connected = connected;
 		m_sdlc->dsr_w(connected);
 		m_sdlc->cd_w(connected);
+	}
+
+	if (m_split)
+	{
+		m_stand_in->poll();
+		return;
 	}
 
 	m_linkio->poll_stream(

@@ -12,6 +12,7 @@
 #include "imagedev/bitbngr.h"
 #include "machine/mc6844.h"
 #include "machine/sdlc_link.h"
+#include "machine/sdlc_split.h"
 #include "machine/wd1933.h"
 
 class isa16_5080aa_device
@@ -89,6 +90,8 @@ private:
 
 	// link state
 	std::unique_ptr<sdlc_bitbanger_link> m_linkio;
+	std::unique_ptr<sdlc_station_stand_in> m_stand_in;
+	bool m_split = false;
 	bool m_link_connected;
 };
 

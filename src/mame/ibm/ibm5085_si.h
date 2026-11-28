@@ -10,6 +10,7 @@
 #include "machine/am9516.h"
 #include "machine/mc6844.h"
 #include "machine/sdlc_link.h"
+#include "machine/sdlc_split.h"
 #include "machine/wd1933.h"
 #include "imagedev/bitbngr.h"
 
@@ -77,6 +78,8 @@ private:
 	u8 m_dma_channel = 0;       // channel of the current 6844 transfer
 	bool m_link_connected = false;
 	std::unique_ptr<sdlc_bitbanger_link> m_linkio;
+	std::unique_ptr<sdlc_primary_stand_in> m_stand_in;
+	bool m_split = false;
 
 	void latch_w(offs_t offset, u8 data);
 	bool wrapped() const { return BIT(m_latch, 2); }
