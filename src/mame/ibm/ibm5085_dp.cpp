@@ -277,6 +277,7 @@ void ibm5085_dp_device::reset_core()
 	m_flags = { 1, 0, 0, 0, 0 };
 	m_cur = m_flags;
 	m_link = 0;
+	m_u110 = 0;
 	m_sflag_mask = 0;
 	m_sflags = { 0, 0, 0, 0, 0 };
 	m_spbank = 0;
@@ -550,6 +551,20 @@ u16 ibm5085_dp_device::db_source(u8 sel, u16 spa) const
 	}
 }
 
+// PAL U110 (PAL16L8, dumped as dp/DP_U110.JED) drives the shift links of the end slices from f3[15:12], live N and
+// the bits shifted out: MS SIO3/QIO3 when f3[14] = 1 (down shifts), LS SIO0/QIO0 when f3[14] = 0 (up shifts).
+u8 ibm5085_dp_device::u110_link(int pin, u16 F, u16 q) const
+{
+	bool const f12 = BIT(m_u110, 0), f13 = BIT(m_u110, 1), f15 = BIT(m_u110, 3);
+	switch (pin)
+	{
+	case U110_SIO3: return (f15 || f13) ? 0 : (f12 ? BIT(F, 15) : BIT(q, 0));
+	case U110_QIO3: return !f15 ? ((f13 && !f12) ? BIT(F, 15) : BIT(F, 0)) : ((!f13 && !f12) ? BIT(F, 0) : 0);
+	case U110_SIO0: return !f15 ? (f12 ? 0 : BIT(q, 15)) : ((f13 && f12) ? BIT(q, 15) : 0);
+	default:        return f15 ? 0 : (!f12 ? BIT(F, 15) : f13);
+	}
+}
+
 void ibm5085_dp_device::special(u8 dst, u16 r, u16 s, u8 cn, u16 &F, u16 &y, u16 &nq, u8 &c)
 {
 	// Am2903 special functions (I4-I0 = 0, selected by I8-I5)
@@ -566,7 +581,7 @@ void ibm5085_dp_device::special(u8 dst, u16 r, u16 s, u8 cn, u16 &F, u16 &y, u16
 		F = add(x, w, cn, c);
 		u8 const ov = (((x ^ F) & (w ^ F)) >> 15) & 1;
 		y = (F >> 1) | ((dst == 0 ? c : ((F >> 15) ^ ov)) << 15);
-		nq = (q >> 1) | ((F & 1) << 15);
+		nq = (q >> 1) | (u110_link(U110_QIO3, F, q) << 15);
 		break;
 	}
 	case 6:
@@ -576,7 +591,7 @@ void ibm5085_dp_device::special(u8 dst, u16 r, u16 s, u8 cn, u16 &F, u16 &y, u16
 		F = add(x, w, cn, c);
 		u8 const ov = (((x ^ F) & (w ^ F)) >> 15) & 1;
 		y = (F >> 1) | (((F >> 15) ^ ov) << 15);
-		nq = (q >> 1) | ((F & 1) << 15);
+		nq = (q >> 1) | (u110_link(U110_QIO3, F, q) << 15);
 		break;
 	}
 	case 4:
@@ -696,6 +711,7 @@ ibm5085_dp_device::flags_t ibm5085_dp_device::alu(u16 const *f)
 	u8 c = 0, v = 0;
 	u16 const q = m_q;
 	m_link = (BIT(f3, 15) << 1) | BIT(f3, 13);
+	m_u110 = f3 >> 12;
 	u16 F, y, nq;
 	bool write;
 	bool const spec = fn == 0 && !i0;
@@ -741,23 +757,27 @@ ibm5085_dp_device::flags_t ibm5085_dp_device::alu(u16 const *f)
 		nq = q;
 		if (dst <= 3)
 		{
+			// U110 drives the MS links only with f3[14] = 1; otherwise keep the fitted fill
+			bool const pal = BIT(f3, 14);
 			u16 msb;
 			if (dst & 1)
-				msb = (m_link == 0) ? (q & 1) : 0;    // link 0 rotates {F, Q} as one 32-bit word
+				msb = pal ? u110_link(U110_SIO3, F, q) : ((m_link == 0) ? (q & 1) : 0);
 			else
 				msb = F >> 15;
 			y = (F >> 1) | (msb << 15);
 			if (dst >= 2)
-				nq = (q >> 1) | ((F & 1) << 15);
+				nq = (q >> 1) | ((pal ? u110_link(U110_QIO3, F, q) : (F & 1)) << 15);
 		}
 		else if (dst >= 8 && dst <= 11)
 		{
-			u16 const lsb = (dst >= 10) ? (q >> 15) : 0;
+			// U110 drives the LS links only with f3[14] = 0; otherwise keep the fitted fill
+			bool const pal = !BIT(f3, 14);
+			u16 const lsb = pal ? u110_link(U110_SIO0, F, q) : ((dst >= 10) ? (q >> 15) : 0);
 			y = (F << 1) | lsb;
 			if (dst == 8 || dst == 10)               // arithmetic shift up keeps the sign bit
 				y = (y & 0x7fff) | (F & 0x8000);
 			if (dst >= 10)
-				nq = (q << 1) | ((m_link == 0) ? (F >> 15) : 0);
+				nq = (q << 1) | (pal ? u110_link(U110_QIO0, F, q) : ((m_link == 0) ? (F >> 15) : 0));
 		}
 		else if (dst == 14)
 			y = 0;                                   // SIO0 input, never seen high

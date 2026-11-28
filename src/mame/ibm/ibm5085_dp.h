@@ -48,6 +48,8 @@ private:
 	void step();
 	flags_t alu(u16 const *f);
 	void special(u8 dst, u16 r, u16 s, u8 cn, u16 &F, u16 &y, u16 &nq, u8 &c);
+	enum { U110_SIO3, U110_QIO3, U110_SIO0, U110_QIO0 };
+	u8 u110_link(int pin, u16 F, u16 q) const;
 	bool cond(u16 const *f);
 	void bus(u16 const *f);
 	u16 sp_addr(u16 const *f) const;
@@ -106,6 +108,7 @@ private:
 	void advance_copy();
 	flags_t m_flags, m_cur;
 	u8 m_link;
+	u8 m_u110;                        // f3[15:12] of the current word (shift-link PAL U110 inputs)
 	u8 m_sflag_mask;                  // special function flag overrides: 1 = v, 2 = n, 4 = z
 	flags_t m_sflags;
 
