@@ -230,6 +230,9 @@ void isa16_fddda_device::device_start()
 	save_item(NAME(m_dor));
 	save_item(NAME(m_fdr));
 
+	save_item(STRUCT_MEMBER(m_hdc_drive, hpc));
+	save_item(STRUCT_MEMBER(m_hdc_drive, spt));
+	save_item(STRUCT_MEMBER(m_hdc_drive, rate));
 	save_item(NAME(m_hdc_error));
 	save_item(NAME(m_hdc_count));
 	save_item(NAME(m_hdc_sector));
