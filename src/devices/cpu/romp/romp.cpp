@@ -1359,9 +1359,9 @@ template <typename T> void romp_device::load(offs_t address, std::function<void(
 
 	case 0xfc: // mc68881 assist mode
 	case 0xfd: // mc68881 non-assist mode
-	case 0xfe: // afpa dma
 		program_check(PCS_PCK | PCS_DAE);
 		break;
+	case 0xfe: // afpa dma (loads read the length register or pass through to the fpa)
 	case 0xff: // fpa
 		if constexpr (sizeof(T) == 4)
 		{

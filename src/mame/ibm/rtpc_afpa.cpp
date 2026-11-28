@@ -355,6 +355,16 @@ bool rtpc_afpa_device::execute(u32 command, u32 *data, bool store, bool unprivil
 bool rtpc_afpa_device::fpa_load(offs_t address, u32 &data, bool unprivileged)
 {
 	data = 0;
+
+	// enhanced dma segment: the I/O interface module on the Advanced Processor Card decodes the transfer
+	// control bits (OP2 extension and DS); 0111 with LL = 11 reads its length register, and any other load
+	// is passed through to the processor channel as a normal request (Technical Reference, appendix B)
+	if ((address >> 24) == 0xfe && BIT(address, 18, 4) == 0b0111 && BIT(address, 0, 2) == 3)
+	{
+		data = m_dma_length;
+		return true;
+	}
+
 	return execute(address & 0x00ff'ffffU, &data, false, unprivileged);
 }
 
