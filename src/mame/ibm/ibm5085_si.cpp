@@ -147,12 +147,14 @@ void ibm5085_si_device::dma_map(address_map &map)
 
 void ibm5085_si_device::device_start()
 {
-	// PLACEHOLDER (fitted to the firmware 2026-11-27, the SRAM decode is not traced): page 0 is the top 2K of the
-	// 16K SRAM. With the 16K part ($3CB set by the $FF8800/$FFC800 probe) the receive ring runs $FFC802-$FFF000,
-	// a frame starting below $F000 may run on up to 2K past it ($FF3A80), and transmit frames are built just
-	// below the receive pointer, down into $FFC000 ($FF2C62). That leaves only $FFF800-$FFFFFF for page 0
-	// (vectors, variables, stacks).
-	m_page0_bank->set_base(&m_sram[0x3800 / 2]);
+	// PLACEHOLDER (fitted to the firmware and measured with CATIA 2026-11-27, the SRAM decode is not traced): page 0
+	// is the bottom 2K of the 16K SRAM, and the receive ring starts just above it. With the 16K part ($3CB set by the
+	// $FF8800/$FF8000 probe) the receive ring runs $FFC802-$FFF000 with no length limit on the 6844, so a frame
+	// starting below $F000 may run on to $FFFFFF (CATIA's write frames are 4098 bytes; the 6844 address stops at
+	// $FFFF). Replies are built just below the receive pointer; after a ring wrap they dip under $FFC802 into the top
+	// of page 0 (at most 260 bytes, usually a 7-byte status at $FFC7FA). The 82S147 decode PROMs U47/U48
+	// (1915500P1/P2, not dumped) would settle it.
+	m_page0_bank->set_base(&m_sram[0]);
 	m_ff8_bank->set_base(&m_sram[0x0000 / 2]);
 
     m_boot_timer = timer_alloc(FUNC(ibm5085_si_device::boot_timeout), this);
