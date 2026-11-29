@@ -58,17 +58,20 @@ static INPUT_PORTS_START(ibm5083_tablet)
 	PORT_CONFSETTING(0x14, "5083-12 Tablet")
 	PORT_CONFSETTING(0x15, "5083-11 CursorPad")
 
-	// the cursor (puck) position, moved with the mouse; the 5085 screen is y-up
+	// the cursor (puck) position as an absolute pointer over the 5085 screen (MAME light gun axes, so run with
+	// -lightgun to have the mouse pointer drive it); 0-1023 across the screen, top to bottom
 	PORT_START("X")
-	PORT_BIT(0x1fff, 0, IPT_MOUSE_X) PORT_MINMAX(0, 5749) PORT_SENSITIVITY(100) PORT_KEYDELTA(16) PORT_NAME("Tablet X")
+	PORT_BIT(0x3ff, 0x200, IPT_LIGHTGUN_X) PORT_CROSSHAIR(X, 1.0, 0.0, 0) PORT_MINMAX(0, 1023) PORT_SENSITIVITY(100) PORT_KEYDELTA(8) PORT_NAME("Tablet X")
 	PORT_START("Y")
-	PORT_BIT(0x1fff, 0, IPT_MOUSE_Y) PORT_MINMAX(0, 5749) PORT_SENSITIVITY(100) PORT_KEYDELTA(16) PORT_REVERSE PORT_NAME("Tablet Y")
+	PORT_BIT(0x3ff, 0x200, IPT_LIGHTGUN_Y) PORT_CROSSHAIR(Y, 1.0, 0.0, 0) PORT_MINMAX(0, 1023) PORT_SENSITIVITY(100) PORT_KEYDELTA(8) PORT_NAME("Tablet Y")
 
+	// the cursor's four buttons: mouse and light gun buttons only, so that they don't take keys from the 5085's
+	// keyboard (MAME's default player buttons include Ctrl, Alt, Space and Shift)
 	PORT_START("BUTTONS")
-	PORT_BIT(0x01, IP_ACTIVE_HIGH, IPT_BUTTON1) PORT_NAME("Tablet Cursor Button 1")
-	PORT_BIT(0x02, IP_ACTIVE_HIGH, IPT_BUTTON2) PORT_NAME("Tablet Cursor Button 2")
-	PORT_BIT(0x04, IP_ACTIVE_HIGH, IPT_BUTTON3) PORT_NAME("Tablet Cursor Button 3")
-	PORT_BIT(0x08, IP_ACTIVE_HIGH, IPT_BUTTON4) PORT_NAME("Tablet Cursor Button 4")
+	PORT_BIT(0x01, IP_ACTIVE_HIGH, IPT_BUTTON1) PORT_NAME("Tablet Cursor Button 1") PORT_CODE(MOUSECODE_BUTTON1) PORT_CODE(GUNCODE_BUTTON1)
+	PORT_BIT(0x02, IP_ACTIVE_HIGH, IPT_BUTTON2) PORT_NAME("Tablet Cursor Button 2") PORT_CODE(MOUSECODE_BUTTON2) PORT_CODE(GUNCODE_BUTTON2)
+	PORT_BIT(0x04, IP_ACTIVE_HIGH, IPT_BUTTON3) PORT_NAME("Tablet Cursor Button 3") PORT_CODE(MOUSECODE_BUTTON3)
+	PORT_BIT(0x08, IP_ACTIVE_HIGH, IPT_BUTTON4) PORT_NAME("Tablet Cursor Button 4") PORT_CODE(MOUSECODE_BUTTON4)
 INPUT_PORTS_END
 
 ioport_constructor ibm5083_tablet_device::device_input_ports() const
@@ -86,6 +89,7 @@ void ibm5083_tablet_device::device_start()
 	save_item(NAME(m_stream));
 	save_item(NAME(m_param));
 	save_item(NAME(m_last));
+	save_item(NAME(m_pos));
 }
 
 void ibm5083_tablet_device::device_reset()
@@ -106,6 +110,24 @@ void ibm5083_tablet_device::device_reset()
 	set_sample_rate();
 }
 
+void ibm5083_tablet_device::update_position()
+{
+	// the pointer's screen position to tablet coordinates, inverting the microcode's mapping so the tracking
+	// symbol lands under the pointer: 5083-12 screen = (v - 315) / 5 with y up ($1F79E, PLACEHOLDER range);
+	// CursorPad screen = v / 2 (0-7FF, doubled and quartered by the microcode, PLACEHOLDER)
+	int const x = m_x->read(), y = 1023 - m_y->read();
+	if (m_config->read() == 0x15)
+	{
+		m_pos[0] = x * 2;
+		m_pos[1] = y * 2;
+	}
+	else
+	{
+		m_pos[0] = 315 + x * 5;
+		m_pos[1] = 315 + y * 5;
+	}
+}
+
 void ibm5083_tablet_device::set_sample_rate()
 {
 	unsigned const rate = std::clamp<unsigned>(m_param[0x0a], 1, 100);
@@ -118,18 +140,18 @@ TIMER_CALLBACK_MEMBER(ibm5083_tablet_device::sample)
 		return;
 
 	// stream mode: report when the position or the buttons change
-	u32 const state = (m_x->read() << 18) | (m_y->read() << 4) | m_buttons->read();
+	update_position();
+	u32 const state = (u32(m_pos[0]) << 18) | (u32(m_pos[1]) << 4) | m_buttons->read();
 	if (state != m_last)
 		send_report();
 }
 
 void ibm5083_tablet_device::send_report()
 {
-	unsigned const max = (m_config->read() == 0x15) ? 0x7ff : 0x1fff;
-	unsigned const x = std::min<unsigned>(m_x->read(), max);
-	unsigned const y = std::min<unsigned>(m_y->read(), max);
+	update_position();
+	unsigned const x = m_pos[0], y = m_pos[1];
 	u8 const pressed = m_buttons->read();
-	m_last = (m_x->read() << 18) | (m_y->read() << 4) | pressed;
+	m_last = (u32(x) << 18) | (u32(y) << 4) | pressed;
 
 	// the lowest numbered button held down
 	u8 button = 0;

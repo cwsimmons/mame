@@ -27,6 +27,7 @@ private:
 	TIMER_CALLBACK_MEMBER(sample);
 	void send_report();
 	void set_sample_rate();
+	void update_position();
 
 	required_ioport m_config;
 	required_ioport m_x;
@@ -40,6 +41,7 @@ private:
 	bool m_stream;      // 8D 00 stream mode, 8D 03 remote mode
 	u8 m_param[16];     // the arguments of settings 80-8F
 	u32 m_last;         // the last report's position and buttons, to send only changes
+	int m_pos[2];       // the cursor position on the tablet
 };
 
 DECLARE_DEVICE_TYPE(IBM5083_TABLET, ibm5083_tablet_device)
