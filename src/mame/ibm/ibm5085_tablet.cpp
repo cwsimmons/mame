@@ -35,6 +35,9 @@
 #include "emu.h"
 #include "ibm5085_tablet.h"
 
+#include "render.h"
+#include "screen.h"
+
 #define LOG_CMD (1U << 1)
 
 //#define VERBOSE (LOG_GENERAL | LOG_CMD)
@@ -115,7 +118,21 @@ void ibm5083_tablet_device::update_position()
 	// the pointer's screen position to tablet coordinates, inverting the microcode's mapping so the tracking
 	// symbol lands under the pointer: 5083-12 screen = (v - 315) / 5 with y up ($1F79E, PLACEHOLDER range);
 	// CursorPad screen = v / 2 (0-7FF, doubled and quartered by the microcode, PLACEHOLDER)
-	int const x = m_x->read(), y = 1023 - m_y->read();
+	int x = m_x->read(), y = m_y->read();
+
+	// The light gun position spans the whole window, including the layout around the screen (the LED panel):
+	// map it into the screen itself, as clickable layout items are.
+	render_target *const target = machine().render().first_target();
+	screen_device *const screen = screen_device_enumerator(machine().root_device()).first();
+	if (target && screen && target->width() > 1 && target->height() > 1)
+	{
+		float sx, sy;
+		s32 const tx = s32(x * (target->width() - 1) / 1023), ty = s32(y * (target->height() - 1) / 1023);
+		target->map_point_container(tx, ty, screen->container(), sx, sy);
+		x = std::clamp(int(sx * 1024), 0, 1023);
+		y = std::clamp(int(sy * 1024), 0, 1023);
+	}
+	y = 1023 - y;
 	if (m_config->read() == 0x15)
 	{
 		m_pos[0] = x * 2;
