@@ -29,6 +29,8 @@ public:
 	void stop() { select_bank(m_bank); }  // F14000 write while running (bus error while stopped)
 	u16 cs_r(offs_t offset, u16 mem_mask);
 	void cs_w(offs_t offset, u16 data, u16 mem_mask);
+	// $F10016-$F10021 while the display processor runs: the VC's backplane latches (tablet cursor)
+	void backplane_w(offs_t offset, u16 data);
 
 protected:
 	virtual void device_start() override ATTR_COLD;

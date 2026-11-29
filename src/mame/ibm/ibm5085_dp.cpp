@@ -32,6 +32,7 @@
 #define LOG_PIX   (1U << 4)   // pixel writes
 #define LOG_BUS   (1U << 5)   // host bus reads
 #define LOG_BUSW  (1U << 6)   // host bus writes
+#define LOG_CURSOR (1U << 7)  // Bt431 cursor register and backplane cursor latch writes
 //#define VERBOSE (LOG_GENERAL | LOG_ERR)
 #include "logmacro.h"
 
@@ -158,7 +159,7 @@ void ibm5085_dp_device::device_start()
 	state_add(2, "CNT", m_cnt).formatstr("%03X");
 	state_add(3, "Q", m_q).formatstr("%04X");
 	state_add(4, "Y", m_y).formatstr("%04X");
-	state_add(30, "TRACE", m_trace).formatstr("%1X");   // bit 0 microwords, 1 host bus reads/writes, 2 scratchpad traffic, 3 registers
+	state_add(30, "TRACE", m_trace).formatstr("%02X");  // bit 0 microwords, 1 host bus reads/writes, 2 scratchpad traffic, 3 registers, 4 ports
 	for (int i = 0; i < 16; i++)
 		state_add(5 + i, util::string_format("R%d", i).c_str(), m_r[i]).formatstr("%04X");
 
@@ -876,6 +877,40 @@ bool ibm5085_dp_device::bt431_out(int row) const
 	return std::abs(row - line) <= th && row >= wy && row <= wy + wh;
 }
 
+// The Bt431's cursor output at a screen pixel, for the screen (Bt431 data sheet register layout: 0 command,
+// 1-4 cursor x/y, 5-12 cross-hair window x, y, width, height). PLACEHOLDER mapping to the screen: x = Bt431 x -
+// $129 (the offset the AP adds when it positions the tablet cursor, $1F342) and row = Bt431 y + 32 - V with
+// V = 29 (fitted to $129 part 2, as in bt431_out). PLACEHOLDER: the 64x64 cursor's RAM bit order (MSB first,
+// 8 bytes per row) and that the position is its centre.
+bool ibm5085_dp_device::bt431_screen(int x, int row) const
+{
+	constexpr int BT431_H = 0x129, BT431_V = 29;
+	auto const reg = [this] (int i) { return int(m_lrt[0x10000 + i]); };
+	auto const reg12 = [&reg] (int i) { return reg(i) | ((reg(i + 1) & 15) << 8); };
+	int const cmd = reg(0);
+	if (!(cmd & 0x60))
+		return false;
+	int const bx = x + BT431_H, by = row - 32 + BT431_V;   // this pixel in Bt431 coordinates
+	int const cx = reg12(1), cy = reg12(3);
+	bool out = false;
+	if (BIT(cmd, 5))
+	{
+		// cross-hair: lines through the cursor position, (cmd & 3) * 2 + 1 pixels thick, inside the window
+		int const th = cmd & 3;
+		int const wx = reg12(5), wy = reg12(7), ww = reg12(9), wh = reg12(11);
+		if (bx >= wx && bx <= wx + ww && by >= wy && by <= wy + wh && (std::abs(bx - cx) <= th || std::abs(by - cy) <= th))
+			out = true;
+	}
+	if (BIT(cmd, 6))
+	{
+		// 64 x 64 cursor from the cursor RAM (512 bytes)
+		int const i = bx - (cx - 32), j = by - (cy - 32);
+		if (i >= 0 && i < 64 && j >= 0 && j < 64 && BIT(m_lrt[j * 8 + (i >> 3)], 7 - (i & 7)))
+			out = BIT(cmd, 4) ? !out : true;   // command bit 4: XOR the two outputs, else OR
+	}
+	return out;
+}
+
 bool ibm5085_dp_device::raster(int &line) const
 {
 	double const frame = VBLANK_NS + ACTIVE_LINES * LINE_NS;
@@ -1203,6 +1238,26 @@ void ibm5085_dp_device::bus(u16 const *f)
 					m_tag_hit = true;
 			});
 		}
+		if (m_bp_window && m_ports[0xa] != 0xffff)
+		{
+			// PLACEHOLDER (fitted to CATIA's tablet picks, 2026-11-28): the VC raises the pick-hit line
+			// (condition $16) when a pixel of a vector or character, drawn or not, falls inside the compare
+			// window the AP loads through $F1001C-$F10020 (the tablet pick window). The microcode tests $16
+			// after each primitive and records a pick through $0300 etc. when its pick flags ($A0C) say so.
+			// Strobe $B clears it, as for the $11F tag hits.
+			unsigned const cx = ~m_bp_regs[3] & 0xfff, cy = ~m_bp_regs[4] & 0xfff, sz = m_bp_regs[5];
+			auto const check = [this, cx, cy, sz] (int ox, int oy) {
+				unsigned const x = (m_vg_pos[0] + ox) & 0xfff, y = (m_vg_pos[1] + oy) & 0xfff;
+				if (x >= cx && x <= cx + sz && y >= cy && y <= cy + sz)
+					m_tag_hit = true;
+			};
+			if (m_vg_code == 0xc || (BIT(m_vg_code, 1) && BIT(m_vg_code, 0)))
+				draw_char(dx & 0xff, check);
+			else if (BIT(m_vg_code, 1))
+				vec_pixels(dx, dy, BIT(m_ctl45, 8), check);
+			else if (BIT(m_vg_code, 0))
+				check(dx, dy);
+		}
 		{
 			// $1003 bit 4 ($124), fitted to its 24 subtests. PLACEHOLDER. Band = x in [C.x, D.x], y in
 			// [C.y, D.y - 1] (D.y exclusive here, although $114's clipping includes it).
@@ -1355,6 +1410,8 @@ u16 ibm5085_dp_device::port_r(u16 port, bool alt)
 	u16 const data = port_r_value(port, alt);
 	if (port != 0x1003)
 		LOGMASKED(LOG_PORT, "port %04x%s -> %04x (%04x)\n", alt ? m_ports[0x1018] & 0x1f : port, alt ? " (read-back)" : "", data, m_exec_pc);
+	if (m_trace & 0x10)
+		logerror("P %04x%s -> %04x (%04x)\n", alt ? m_ports[0x1018] & 0x1f : port, alt ? " rb" : "", data, m_exec_pc);
 	return data;
 }
 
@@ -1699,6 +1756,10 @@ void ibm5085_dp_device::port_w(u16 port, u16 data)
 			m_copy_active = false;
 	}
 	LOGMASKED(LOG_PORT, "port %04x = %04x (%04x)\n", port, data, m_exec_pc);
+	if (port == 0xb)
+		m_tag_hit = false;      // PLACEHOLDER: the operational code clears the pick-hit line with a port $B write at each pass start ($005F); $11F uses strobe $B
+	if (m_trace & 0x10)
+		logerror("P %04x = %04x (%04x)\n", port, data, m_exec_pc);
 	m_ports[port] = data;
 	m_port_data = data;
 	if (port == 0x15)
@@ -1725,7 +1786,12 @@ void ibm5085_dp_device::port_w(u16 port, u16 data)
 	if (port >= 0x1c && port <= 0x1f)
 		dac_w(port, data);
 	else if (port == 0x1a || port == 0x1b)
-		m_lrt[bt431_index(port, m_lrt_addr++)] = data & 0xff;   // Bt431 write, the address advances
+	{
+		unsigned const i = bt431_index(port, m_lrt_addr++);
+		if (i >= 0x10000)
+			LOGMASKED(LOG_CURSOR, "Bt431 reg %u = %02x\n", i - 0x10000, data & 0xff);
+		m_lrt[i] = data & 0xff;   // Bt431 write, the address advances
+	}
 	else if (port == 0x8)
 	{
 		// packed cursor position; the third byte loads Bt431 registers 1-4 ($126). PLACEHOLDER: the byte
@@ -1777,6 +1843,24 @@ u16 ibm5085_dp_device::mem_r(u32 addr)
 	return data;
 }
 
+// The VC's latches for the backplane words at $F10016-$F10020 (r = 0-5). Written by the DP ($121) and, while
+// the DP runs, by the AP (the tablet tracking cursor, $1F3AE in the operational microcode).
+void ibm5085_dp_device::backplane_w(unsigned r, u16 data)
+{
+	LOGMASKED(LOG_CURSOR, "backplane %u = %03x\n", r, data & 0xfff);
+	m_bp_regs[r] = data & 0xfff;
+	if (r == 2)
+	{
+		u8 const xl = ~m_bp_regs[0] & 0xff, yl = ~m_bp_regs[1] & 0xff, hi = ~data & 0xff;
+		m_lrt[0x10001] = xl;
+		m_lrt[0x10002] = hi & 15;
+		m_lrt[0x10003] = yl;
+		m_lrt[0x10004] = hi >> 4;
+	}
+	if (r == 5)
+		m_bp_window = true;
+}
+
 void ibm5085_dp_device::mem_w(u32 addr, u16 data)
 {
 	u32 const a = addr & 0xfffffe;
@@ -1794,18 +1878,9 @@ void ibm5085_dp_device::mem_w(u32 addr, u16 data)
 		// $F1001E (inverted) and $F10020 are the cursor compare window x, y and size ($1003 bits 7:6). A write
 		// to $F10020 clears the FIFO ($121's FIFO check expects only the 16 pushes after it)
 		unsigned const r = ((addr & 0x3e) - 0x16) >> 1;
-		m_bp_regs[r] = data & 0xfff;
-		if (r == 2)
-		{
-			u8 const xl = ~m_bp_regs[0] & 0xff, yl = ~m_bp_regs[1] & 0xff, hi = ~data & 0xff;
-			m_lrt[0x10001] = xl;
-			m_lrt[0x10002] = hi & 15;
-			m_lrt[0x10003] = yl;
-			m_lrt[0x10004] = hi >> 4;
-		}
+		backplane_w(r, data);
 		if (r == 5)
 		{
-			m_bp_window = true;
 			m_fifo_count = 0;
 			return;
 		}

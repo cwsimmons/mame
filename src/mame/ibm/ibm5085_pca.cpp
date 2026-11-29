@@ -70,7 +70,7 @@ void ibm5085_pca_device::device_reset()
 //   04/05  set/clear config bit 6          06  device id (11 = keyboard PCA)
 //   0A  read config                        0B  status (bit 5 must be clear)
 //   0C  wrap check, replies 55 AA          0E  loopback on: echo until 0F or 01
-//   0F  reset                              16, E6  reply 00 (second port id?)
+//   0F  reset                              16  reply 00            E6  port 2 device type
 //   E0-FF (except E6) go to the keyboard, with the argument of ED/F0/F3
 void ibm5085_pca_device::received_byte(u8 data)
 {
@@ -107,8 +107,11 @@ void ibm5085_pca_device::received_byte(u8 data)
 	case 0x0b: transmit_byte(0x00); break;
 	case 0x0c: transmit_byte(0x55); transmit_byte(0xaa); break;
 	case 0x0e: m_loopback = true; break;
-	case 0x16:
-	case 0xe6: transmit_byte(0x00); break;
+	case 0x16: transmit_byte(0x00); break;
+	// Port 2's device is cabled through the PCA (the PCA switches it to the local host together with the
+	// keyboard), and the PCA reports its type: power-on test $8D requires this to equal port 2's own
+	// answer to 06.
+	case 0xe6: transmit_byte(m_port2_type ? m_port2_type() : 0x00); break;
 	default:
 		if (data >= 0xe0)
 		{

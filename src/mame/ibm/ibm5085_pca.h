@@ -9,11 +9,15 @@
 #include "rtpc_kbdc.h"
 
 #include <deque>
+#include <functional>
 
 class ibm5085_pca_device : public buffered_rs232_device<16>
 {
 public:
 	ibm5085_pca_device(machine_config const &mconfig, char const *tag, device_t *owner, u32 clock);
+
+	// the type of the device plugged into the PCA's port 2 connector (answer to E6)
+	void set_port2_type(std::function<u8 ()> &&func) { m_port2_type = std::move(func); }
 
 protected:
 	virtual void device_add_mconfig(machine_config &config) override ATTR_COLD;
@@ -44,6 +48,7 @@ private:
 	std::deque<u8> m_kbd_queue;                      // bytes waiting for the keyboard link
 	emu_timer *m_queue_timer = nullptr;
 	TIMER_CALLBACK_MEMBER(kbd_queue_next);
+	std::function<u8 ()> m_port2_type;
 };
 
 DECLARE_DEVICE_TYPE(IBM5085_PCA, ibm5085_pca_device)

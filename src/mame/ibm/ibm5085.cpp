@@ -10,6 +10,7 @@
 #include "machine/input_merger.h"
 #include "bus/rs232/rs232.h"
 #include "ibm5085_pca.h"
+#include "ibm5085_tablet.h"
 
 #include "ibm5085_si.h"
 #include "ibm5085_gp.h"
@@ -163,6 +164,15 @@ private:
 
 void ibm5085_state::machine_start()
 {
+	// the PCA on port 1 reports the type of the device on port 2, which is cabled through it
+	if (auto *const pca = dynamic_cast<ibm5085_pca_device *>(subdevice<rs232_port_device>("port_a")->get_card_device()))
+		pca->set_port2_type(
+				[this] () -> u8
+				{
+					auto *const tablet = dynamic_cast<ibm5083_tablet_device *>(subdevice<rs232_port_device>("port_b")->get_card_device());
+					return tablet ? tablet->device_id() : 0x00;
+				});
+
 	m_boot_timer = timer_alloc(FUNC(ibm5085_state::boot_timeout), this);
 	m_nmi_timer = timer_alloc(FUNC(ibm5085_state::nmi_check), this);
 
@@ -426,8 +436,16 @@ u16 ibm5085_state::gp_cs_r(offs_t offset, u16 mem_mask)
 
 void ibm5085_state::gp_cs_w(offs_t offset, u16 data, u16 mem_mask)
 {
+	u32 const address = 0xf00000 + (offset << 1);
 	if (m_gp->cs_accessible())
 		m_gp->cs_w(offset, data, mem_mask);
+	else if (address >= 0xf10016 && address <= 0xf10020)
+	{
+		// PLACEHOLDER (decode not traced): while the display processor runs, the AP writes the VC's backplane
+		// latches here to move the tablet tracking cursor (movem.w D2-D7,$F10016 at $1F3AE in the operational
+		// microcode). Unlike the DP's own writes ($110/$121), these are not taken as display-list FIFO pushes.
+		m_gp->backplane_w((address - 0xf10016) >> 1, data);
+	}
 	else
 		berr_w(offset + 0xf00000 / 2, data, mem_mask);
 }
@@ -674,6 +692,7 @@ static void periph_devices(device_slot_interface &device)
 {
 	default_rs232_devices(device);           // so you can still pick null_modem etc.
 	device.option_add("pca", IBM5085_PCA);
+	device.option_add("tablet", IBM5083_TABLET);
 }
 
 void ibm5085_state::ibm50852a(machine_config &config)
@@ -739,7 +758,7 @@ void ibm5085_state::ibm50852a(machine_config &config)
 	m_periph12_uart->out_dtra_callback().set(port_a, FUNC(rs232_port_device::write_dtr));
 
 	// U90 Port B
-	rs232_port_device &port_b(RS232_PORT(config, "port_b", default_rs232_devices, nullptr));
+	rs232_port_device &port_b(RS232_PORT(config, "port_b", periph_devices, nullptr));
 	port_b.rxd_handler().set(FUNC(ibm5085_state::port_rxd_w<1>));
 	port_b.cts_handler().set(m_periph12_uart, FUNC(i8274_device::ctsb_w));
 	port_b.dcd_handler().set(m_periph12_uart, FUNC(i8274_device::dcdb_w));

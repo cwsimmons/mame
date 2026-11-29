@@ -28,6 +28,11 @@ public:
 	void halt();                      // bank select / F14000
 	bool running() const { return m_running; }
 	void set_attention(bool state) { m_attention = state; }   // FCE01C doorbell
+	void backplane_w(unsigned r, u16 data);                    // VC latches for $F10016-$F10020 (r = 0-5)
+	// for the screen: the Bt431 cursor / cross-hair output at a screen pixel (row 0 = top), and the Bt458 overlay
+	bool bt431_screen(int x, int row) const;
+	bool overlay1_enabled() const { return BIT(m_dac_ctl[6], 1); }   // Bt458 command D1: OL1 display enable
+	rgb_t overlay_color(int i) const { return rgb_t(m_dac_ovl[i][0], m_dac_ovl[i][1], m_dac_ovl[i][2]); }
 
 protected:
 	virtual void device_start() override ATTR_COLD;

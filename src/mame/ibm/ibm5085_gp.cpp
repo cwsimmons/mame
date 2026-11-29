@@ -144,6 +144,11 @@ void ibm5085_gp_device::cs_w(offs_t offset, u16 data, u16 mem_mask)
 		m_byte[m_bank * BYTE_SIZE + ((offset - LIST_WORDS) & (BYTE_SIZE - 1))] = data;
 }
 
+void ibm5085_gp_device::backplane_w(offs_t offset, u16 data)
+{
+	m_dp->backplane_w(offset, data);
+}
+
 void ibm5085_gp_device::select_bank(u8 bank)
 {
 	if (m_running)
@@ -227,6 +232,16 @@ u32 ibm5085_gp_device::screen_update(screen_device &screen, bitmap_rgb32 &bitmap
 		u32 *const line = &bitmap.pix(y);
 		for (int x = cliprect.min_x; x <= cliprect.max_x; x++)
 			line[x] = m_dp->dac_color(m_dp->pixel(buffer, x, 1023 - y) & mask);   // y-up: top line = y 1023 ($123)
+	}
+
+	// the Bt431 cursor / cross-hair on overlay plane 1 (overlay colour 2), when the Bt458 displays that plane
+	if (m_dp->overlay1_enabled())
+	{
+		rgb_t const ol = m_dp->overlay_color(2);
+		for (int y = cliprect.min_y; y <= cliprect.max_y; y++)
+			for (int x = cliprect.min_x; x <= cliprect.max_x; x++)
+				if (m_dp->bt431_screen(x, y))
+					bitmap.pix(y, x) = ol;
 	}
 	return 0;
 }
