@@ -115,6 +115,8 @@ private:
 	u8 m_link;
 	u8 m_u110;                        // f3[15:12] of the current word (shift-link PAL U110 inputs)
 	u8 m_sflag_mask;                  // special function flag overrides: 1 = v, 2 = n, 4 = z
+	u8 m_div_z = 0;                   // Am2903 Z between divide ops: sign(F) != sign(R) of the last op (not saved: only
+	                                  // live across one divide sequence; a save item would break existing states)
 	flags_t m_sflags;
 
 	// scratchpad

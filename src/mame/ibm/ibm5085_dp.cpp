@@ -627,6 +627,7 @@ void ibm5085_dp_device::special(u8 dst, u16 r, u16 s, u8 cn, u16 &F, u16 &y, u16
 		F = add(s, 0, cn, c);
 		y = (F << 1) | (q >> 15);
 		nq = (q << 1) | (m_link == 0 ? (F >> 15) : 0);
+		m_div_z = ((F ^ r) >> 15) & 1;              // first divide op: the next step adds if the signs differ
 		m_sflag_mask = 3;
 		m_sflags.v = ((y >> 15) ^ (y >> 14)) & 1;
 		m_sflags.n = y >> 15;
@@ -634,12 +635,16 @@ void ibm5085_dp_device::special(u8 dst, u16 r, u16 s, u8 cn, u16 &F, u16 &y, u16
 	case 12:
 	case 14:
 	{
-		// two's complement divide step / correction (test $107)
-		if ((s >> 15) ^ (r >> 15))
+		// two's complement divide step / correction (test $107). Add or subtract follows Z, the sign compare of
+		// the previous op's F (before its shift) with R, as on the Am2903 (U110 wires Cn <- Z). Comparing the
+		// shifted remainder's sign instead goes wrong when the shift overflows: CATIA's viewport scale
+		// $3FFC / $72F0 gave $4AD7 instead of $4741 (panels ~9% too wide, ~10% too short). Test $107 unchanged.
+		if (m_div_z)
 			F = add(s, r, 0, c);
 		else
 			F = add(s, ~r, 1, c);
 		u16 qb = 1 ^ ((F >> 15) ^ (r >> 15));
+		m_div_z = ((F ^ r) >> 15) & 1;
 		if (dst == 14)
 			qb = 1;
 		y = (dst == 12) ? u16((F << 1) | (q >> 15)) : F;
