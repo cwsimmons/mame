@@ -159,7 +159,7 @@ void ibm5085_dp_device::device_start()
 	state_add(2, "CNT", m_cnt).formatstr("%03X");
 	state_add(3, "Q", m_q).formatstr("%04X");
 	state_add(4, "Y", m_y).formatstr("%04X");
-	state_add(30, "TRACE", m_trace).formatstr("%02X");  // bit 0 microwords, 1 host bus reads/writes, 2 scratchpad traffic, 3 registers, 4 ports
+	state_add(30, "TRACE", m_trace).formatstr("%02X");  // bit 0 microwords, 1 host bus reads/writes, 2 scratchpad traffic, 3 registers, 4 ports, 5 vectors
 	for (int i = 0; i < 16; i++)
 		state_add(5 + i, util::string_format("R%d", i).c_str(), m_r[i]).formatstr("%04X");
 
@@ -1129,6 +1129,11 @@ void ibm5085_dp_device::bus(u16 const *f)
 	case 0x45:
 		// control register (U127)
 		m_ctl45 = m_y;
+		// PLACEHOLDER (fitted to CATIA, 2026-12-04): a control write puts the vector generator back to code F
+		// (character). The text command ($0D39: $45 write, $1000/$1001, $75) has no $6D of its own; without
+		// this a label drawn straight after a line ($0A4C code 6) became a line with dx = the EBCDIC code.
+		// No microcode path writes $45 between a $6D and its $75 except $0456 (code F already) and $0000.
+		m_vg_code = 0xf;
 		if (!BIT(m_y, 2))   // font-store write mode: the $45 strobe clears the U129/U130 address counter
 			m_fb_addr = 0;                          // fitted: entering pixel mode restarts the address
 		break;
@@ -1310,6 +1315,11 @@ void ibm5085_dp_device::bus(u16 const *f)
 		if (dx || dy)
 			LOGMASKED(LOG_VEC, "vector %03x,%03x -> %03x,%03x ctl %04x\n",
 					m_vg_start[0], m_vg_start[1], m_vg_pos[0], m_vg_pos[1], m_ctl45);
+		if (m_trace & 0x20)
+			logerror("V %03x,%03x -> %03x,%03x code %x ctl %04x col %02x prot %02x 1003 %04x 13 %04x win %03x,%03x %03x,%03x (%04x)\n",
+					m_vg_start[0], m_vg_start[1], m_vg_pos[0], m_vg_pos[1], m_vg_code, m_ctl45,
+					m_ports[0x11] & 0xff, m_ports[0x10] & 0xff, m_ports[0x1003], m_ports[0x13],
+					m_win[0][0], m_win[0][1], m_win[1][0], m_win[1][1], m_exec_pc);
 		bool const fast = BIT(m_ctl45, 10);         // control bit 10 ($9C34/$9434/$B624 fast, $9A24 slow; $111)
 		// busy for |dx| + |dy| steps ($111); a pixel write in mode $9220 is never busy ($112 subtest 2)
 		int const steps = !BIT(m_ctl45, 2) ? 0 : std::abs(sx12(m_y)) + std::abs(sx12(m_vg_dy));
@@ -1680,6 +1690,8 @@ u8 ibm5085_dp_device::rop(u8 d, u8 s) const
 void ibm5085_dp_device::port_strobe(u16 port)
 {
 	// byte $55 with f3[8] high: a port strobe without data (the microcode uses ports 8-F, $16 and $1002)
+	if (m_trace & 0x30)
+		logerror("S %04x at %03x,%03x (%04x)\n", port, m_vg_pos[0], m_vg_pos[1], m_exec_pc);
 	if (port == 0xa)
 		m_tags.clear();                             // $11F starts with strobes A, B, B
 	else if (port == 0xb)
@@ -1820,6 +1832,15 @@ void ibm5085_dp_device::port_w(u16 port, u16 data)
 		m_vg_pos[port - 0x1000] = m_vg_start[port - 0x1000] = data & 0xfff;
 	if (port == 0x1000 || port == 0x1001)
 		m_vpm_rd = vpm_row(m_vg_pos[0], m_vg_pos[1]);   // read stream restarts at row Y, column X
+	if (port == 0xc || port == 0xd)
+	{
+		// a data write to $C/$D latches a window corner like the strobe does (the data is ignored): CATIA's
+		// view clip window ($2290-$22A0 writes $1000/$1001 then $C = 0, again for $D, then $1003 bit 13 on).
+		// Without it the window stayed at 0,0 and every clipped 3-D vector was dropped. PLACEHOLDER (fitted)
+		m_win[port - 0xc][0] = m_vg_pos[0] & 0xfff;
+		m_win[port - 0xc][1] = m_vg_pos[1] & 0xfff;
+		m_win_out = false;
+	}
 	if (port == 0x1005 && !BIT(m_ports[0x1003], 1))
 	{
 		// pixel write at the current position; high byte bits clear those planes (test 9A plane walk:
